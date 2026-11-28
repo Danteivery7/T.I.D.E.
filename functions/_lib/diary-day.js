@@ -1,24 +1,70 @@
-import {mutateCloud} from './state.js';
+import {readCloud} from './state.js';
 import {saveEntry} from './diary.js';
 const retired=new Set(['mors-mutual','google-car','apartment-collisions','collision-count']);
+const initialized=new WeakMap();
 const textOf=row=>String(row?.text??'').trim();
 const stamp=row=>String(row?.updatedAt||'');
-export function dayReceipt(state,date,etag){return {ok:true,date,entry:state?.entries?.[date]||null,etag,occurrences:(state?.occurrences||[]).filter(x=>x.date===date&&x.source==='detected')};}
+async function ensureDays(env){
+ const db=env.TIDE_DB;
+ let ready=initialized.get(db);
+ if(!ready){ready=db.prepare('CREATE TABLE IF NOT EXISTS tide_diary_days (date TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL)').run().catch(e=>{initialized.delete(db);throw e;});initialized.set(db,ready);}
+ await ready;
+}
+async function getDayRow(env,date){
+ await ensureDays(env);
+ const row=await env.TIDE_DB.prepare('SELECT revision,payload FROM tide_diary_days WHERE date=?1').bind(date).first();
+ return row?{revision:Number(row.revision),...JSON.parse(row.payload)}:null;
+}
+function rowReceipt(date,row){return {ok:true,date,entry:row.entry,occurrences:row.occurrences||[],etag:'day:'+row.revision,source:'day-row'};}
+export function dayReceipt(state,date,etag){return {ok:true,date,entry:state?.entries?.[date]||null,etag,occurrences:(state?.occurrences||[]).filter(x=>x.date===date&&x.source==='detected'),source:'legacy'};}
+export async function readDiaryDay(env,date){
+ const row=await getDayRow(env,date);
+ if(row)return rowReceipt(date,row);
+ const legacy=await readCloud(env);
+ return dayReceipt(legacy.state,date,legacy.etag);
+}
+// Old history stays in its original row. Dedicated diary rows take precedence
+// for their dates, even when an old client uploads a stale full snapshot.
+export async function readCloudWithDiary(env){
+ const legacy=await readCloud(env);
+ await ensureDays(env);
+ const rows=(await env.TIDE_DB.prepare('SELECT date,revision,payload FROM tide_diary_days').all()).results||[];
+ if(!rows.length)return legacy;
+ const state=legacy.state||{version:1,entries:{},occurrences:[],settings:{},monthlyReviews:{},yearlyReviews:{}};
+ const changed=new Set(rows.map(row=>row.date));
+ state.entries||={};state.occurrences=(state.occurrences||[]).filter(x=>!(x.source==='detected'&&changed.has(x.date)));
+ for(const row of rows){const data=JSON.parse(row.payload);state.entries[row.date]=data.entry;state.occurrences.push(...(data.occurrences||[]));}
+ return {...legacy,state,etag:legacy.etag||'day-rows'};
+}
 export class DiaryConflict extends Error{constructor(){super('This day has a different cloud edit. Your local text is preserved; review the shared copy before saving again.');}}
-export async function writeDiaryDay(env,{date,text,baseStamp='',baseText='',localStamp='',operationId=''}){
- const wanted=String(text).trim();
- const saved=await mutateCloud(env,current=>{
-  const old=current?.entries?.[date],previous=textOf(old);
-  if(old&&previous===wanted)return current;
-  if(old?.cloudOperationId&&old.cloudOperationId===operationId)throw new DiaryConflict();
-  const extendsCloud=previous&&wanted.startsWith(previous)&&/^[,\s]/.test(wanted.slice(previous.length));
-  if(old&&stamp(old)>String(baseStamp||'')&&previous!==String(baseText??'').trim()&&!extendsCloud)throw new DiaryConflict();
-  const next=structuredClone(current||{version:1,entries:{},occurrences:[],settings:{},monthlyReviews:{},yearlyReviews:{}});
+export async function writeDiaryDay(env,{date,text,baseStamp='',baseText='',localStamp='',operationId='',recover=false,append=false}){
+ await ensureDays(env);
+ for(let attempt=0;attempt<6;attempt++){
+  const row=await getDayRow(env,date);
+  let old=row?.entry,oldOccurrences=row?.occurrences||[],legacyUnavailable=false;
+  if(!row){
+   try{const prior=await readDiaryDay(env,date);old=prior.entry;oldOccurrences=prior.occurrences||[];}
+   catch(error){if(!recover)throw error;legacyUnavailable=true;old=baseText?{text:String(baseText),updatedAt:baseStamp,revisions:[]}:null;}
+  }
+  const previous=textOf(old),applied=new Set(row?.applied||[]);
+  if(append&&applied.has(operationId))return rowReceipt(date,row);
+  const suffix=String(text??'').trim();
+  const wanted=append&&previous?previous.replace(/[,\s]+$/,'')+', '+suffix:suffix;
+  if(!append&&old&&previous===wanted&&row)return rowReceipt(date,row);
+  const extendsCloud=previous&&wanted.startsWith(previous)&&(/^[,\s]/.test(wanted.slice(previous.length))||previous.endsWith(','));
+  if(!append&&old&&previous!==wanted&&stamp(old)>String(baseStamp||'')&&previous!==String(baseText??'').trim()&&!extendsCloud)throw new DiaryConflict();
+  const next={entries:old?{[date]:old}:{},occurrences:oldOccurrences};
   const entry=saveEntry(next,date,wanted);
   const max=Math.max(Date.now(),Number.isFinite(Date.parse(stamp(old)))?Date.parse(stamp(old))+1:0,Number.isFinite(Date.parse(localStamp))?Date.parse(localStamp)+1:0);
-  entry.updatedAt=new Date(max).toISOString();entry.cloudOperationId=operationId;
-  if(date>='2026-11-19')next.occurrences=next.occurrences.filter(x=>!(x.date===date&&x.source==='detected'&&retired.has(x.trackerId)));
-  next.updatedAt=entry.updatedAt;return next;
- });
- return dayReceipt(saved.state,date,saved.etag);
+  entry.updatedAt=new Date(max).toISOString();entry.cloudOperationId=operationId;entry.cloudDiaryRow=true;
+  if(date>='2026-11-19')next.occurrences=next.occurrences.filter(x=>!(x.date===date&&retired.has(x.trackerId)));
+  if(append)applied.add(operationId);
+  const data={entry,occurrences:next.occurrences,applied:[...applied].slice(-1000),legacyUnavailable};
+  const payload=JSON.stringify(data),revision=(row?.revision||0)+1;
+  const result=row
+    ?await env.TIDE_DB.prepare('UPDATE tide_diary_days SET revision=?1,payload=?2 WHERE date=?3 AND revision=?4').bind(revision,payload,date,row.revision).run()
+    :await env.TIDE_DB.prepare('INSERT OR IGNORE INTO tide_diary_days (date,revision,payload) VALUES (?1,?2,?3)').bind(date,revision,payload).run();
+  if(Number(result?.meta?.changes||0)===1)return rowReceipt(date,{...data,revision});
+ }
+ throw new Error('Shared diary changed too many times. Save again.');
 }

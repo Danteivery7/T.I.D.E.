@@ -1409,6 +1409,11 @@ function render(){const date=presentationDate(),period=!['today','on-this-day'].
 // Apply remote entries to the running app without reloading over typed text.
 document.addEventListener('tide:cloud-diary-updated',event=>{
   state=mergeStates(state,event.detail.state);
+  const authoritative=event.detail.authoritativeDate;
+  if(authoritative&&event.detail.state?.entries?.[authoritative]){
+    state.entries[authoritative]=event.detail.state.entries[authoritative];
+    state.occurrences=[...state.occurrences.filter(x=>!(x.date===authoritative&&x.source==='detected')),...event.detail.state.occurrences.filter(x=>x.date===authoritative&&x.source==='detected')];
+  }
   const editor=root.querySelector('#day-editor');
   if(editor&&editor.value!==editor.defaultValue){try{saveDraft(selectedDate,editor.value);}catch{}return;}
   if(modal.open||document.querySelector('dialog[open]'))return;

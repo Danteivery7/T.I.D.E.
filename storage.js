@@ -215,7 +215,7 @@ export function importStateObject(obj){return migrate(obj);}
 async function jsonFetch(url,options={}){
   const response=await fetch(url,{credentials:'same-origin',headers:{'content-type':'application/json',...(options.headers||{})},...options});
   let body={};try{body=await response.json();}catch{}
-  if(!response.ok)throw new Error(body.error||`Request failed (${response.status})`);
+  if(!response.ok){const error=new Error(body.error||`Request failed (${response.status})`);error.status=response.status;error.code=body.code||'';error.retryAt=body.retryAt||null;throw error;}
   return body;
 }
 
@@ -315,7 +315,7 @@ function recoverDailyChallenge119(){
 }
 if(typeof window!=='undefined')recoverDailyChallenge119();
 
-export async function cloudStatus(){try{return await jsonFetch('/api/auth/status',{method:'GET',headers:{}});}catch{return {configured:false,authenticated:false,offline:true};}}
+export async function cloudStatus(){try{return await jsonFetch('/api/auth/status',{method:'GET',headers:{},cache:'no-store'});}catch{return {configured:false,authenticated:false,offline:true};}}
 export async function cloudLogin(password){
   const result=await jsonFetch('/api/auth/login',{method:'POST',body:JSON.stringify({password})});
   const pulled=await jsonFetch('/api/tide/state',{method:'GET',headers:{}});
@@ -346,13 +346,13 @@ export function applyDayReceipt(receipt,{confirmed=false}={}){
   const {date,entry,occurrences}=receipt;
   const local=loadLocal(),old=local.entries?.[date];
   if(!entry)return null;
-  const accept=confirmed||!old||rowStamp(entry)>rowStamp(old)||isDiaryContinuation(old?.text,entry.text);
+  const accept=confirmed||receipt.source==='day-row'&&old?.text!==entry.text||!old||rowStamp(entry)>rowStamp(old)||isDiaryContinuation(old?.text,entry.text);
   const sameText=old?.text===entry.text;
   if(!accept&&!sameText)return null;
   if(accept){
     local.entries[date]=entry;
     local.occurrences=[...local.occurrences.filter(x=>!(x.date===date&&x.source==='detected')),...(occurrences||[])];
-    rawWriteLocal(local);
+    try{rawWriteLocal(local);}catch(error){if(error?.name!=='QuotaExceededError')throw error;}
   }
   const draft=loadDraft(date),trimmed=String(draft??'').trim();
   // Keep genuinely divergent drafts. A prefix already present in the newer

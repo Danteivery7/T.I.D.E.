@@ -7,6 +7,8 @@ let status={configured:false,authenticated:false};
 let checking=null;
 let committing=false;
 let incomingCheck=false;
+let lastFullPull=0;
+const diaryStatus=new Map();
 
 function toast(message,type='good'){
   const el=document.createElement('div');el.className=`toast ${type}`;el.textContent=message;toastRegion?.append(el);setTimeout(()=>el.remove(),4200);
@@ -40,7 +42,7 @@ function setPending(payload){try{localStorage.setItem(PENDING_KEY,JSON.stringify
 function getPending(){try{return JSON.parse(localStorage.getItem(PENDING_KEY)||'null');}catch{return null;}}
 function clearPending(){try{localStorage.removeItem(PENDING_KEY);}catch{}}
 function decorate(){
-  const note=root?.querySelector('#save-note');if(note)note.textContent='Save Day confirms the entry in shared Cloudflare storage so it is available on every connected device.';
+  const note=root?.querySelector('#save-note');if(note)note.textContent=diaryStatus.get(selectedDate())||'Save Day verifies the selected date against Cloudflare. Typing remains local.';
   const auto=root?.querySelector('#autosync');if(auto){const label=auto.closest('label');if(label)label.style.display='none';}
   const pill=document.querySelector('#sync-pill span:last-child');if(pill&&status.authenticated)pill.textContent='Shared cloud ready';
 }
@@ -50,6 +52,8 @@ function notifyIncoming(remote){
   const merged=applyCloudSnapshot(remote);
   document.dispatchEvent(new CustomEvent('tide:cloud-diary-updated',{detail:{state:merged}}));
 }
+function setDiaryStatus(date,message){if(date)diaryStatus.set(date,message);decorate();}
+function publishDay(receipt,confirmed=false){const merged=applyDayReceipt(receipt,{confirmed});if(merged)document.dispatchEvent(new CustomEvent('tide:cloud-diary-updated',{detail:{state:merged,authoritativeDate:receipt.source==='day-row'||confirmed?receipt.date:null}}));return merged;}
 function pendingIsSame(a,b){return a?.queuedAt===b?.queuedAt&&a?.date===b?.date&&a?.text===b?.text;}
 
 async function commitPending({announce=true}={}){
@@ -68,8 +72,8 @@ async function commitPending({announce=true}={}){
     const receipt=await cloudReadDay(pending.date);
     if(!pendingIsSame(getPending(),pending))return false;
     if(receipt.entry?.text!==String(pending.text??'').trim())throw new Error('The independently read shared copy does not match your entry.');
-    const merged=applyDayReceipt(receipt,{confirmed:true});
-    if(merged)document.dispatchEvent(new CustomEvent('tide:cloud-diary-updated',{detail:{state:merged}}));
+    publishDay(receipt,true);
+    setDiaryStatus(pending.date,'Cloudflare confirmed this exact entry ('+receipt.entry.text.length+' characters; '+receipt.etag+').');
     clearPending();
     status.authenticated=true;
     removeSaveToasts();
@@ -82,6 +86,7 @@ async function commitPending({announce=true}={}){
     }
     if(/Unauthorized|not connected/i.test(String(error?.message||error)))status.authenticated=false;
     removeSaveToasts();
+    setDiaryStatus(pending.date,'Cloudflare save NOT verified: '+error.message);
     if(announce)toast(`Cloud save not verified: ${error.message} Keep your local entry; T.I.D.E. will retry.`,'bad');
     return false;
   }finally{
@@ -105,24 +110,23 @@ async function pullNewerDiary(){
       const local=loadLocal().entries?.[date],remote=receipt.entry;
       // Recover an already-saved local-only continuation from an older build.
       // A shorter or divergent local copy must never overwrite shared text.
-      if(local?.text&&(!remote||isDiaryContinuation(remote.text,local.text))){
+      if(receipt.source!=='day-row'&&local?.text&&(!remote||isDiaryContinuation(remote.text,local.text))){
         await cloudWriteDay({date,text:local.text,baseText:remote?.text||'',baseStamp:remote?.updatedAt||'',localStamp:local.updatedAt,operationId:'recovery-'+date+'-'+String(local.updatedAt||'')});
         receipt=await cloudReadDay(date);
         if(getPending()||committing)return;
       }
-      const updated=applyDayReceipt(receipt);
-      if(updated)document.dispatchEvent(new CustomEvent('tide:cloud-diary-updated',{detail:{state:updated}}));
+      publishDay(receipt);
+      if(receipt.entry)setDiaryStatus(date,'Cloudflare read verified ('+receipt.entry.text.length+' characters; '+receipt.etag+').');
     }
     // A failed full-history upload cannot prevent the selected day from arriving.
-    const pulled=await cloudPull();
-    if(!getPending()&&!committing)notifyIncoming(pulled.state);
-  }catch{}finally{incomingCheck=false;}
+    if(Date.now()-lastFullPull>=180000){lastFullPull=Date.now();const pulled=await cloudPull();if(!getPending()&&!committing)notifyIncoming(pulled.state);}
+  }catch(error){if(!committing&&selectedDate())setDiaryStatus(selectedDate(),'Cloud sync check: '+error.message);}finally{incomingCheck=false;}
 }
 
+document.addEventListener('tide:view-rendered',decorate);
 await refreshStatus();
 decorate();
-if(getPending())void commitPending({announce:false});
-else void pullNewerDiary();
+if(!location.hash.startsWith('#tide-recover=')){if(getPending())void commitPending({announce:false});else void pullNewerDiary();}
 
 document.addEventListener('click',async event=>{
   const button=event.target.closest('#save-day');if(!button)return;
@@ -152,7 +156,60 @@ document.addEventListener('click',event=>{
   if(event.target.closest('[data-view="today"],[data-view="settings"],#jump-today'))setTimeout(decorate,0);
 },true);
 
-window.addEventListener('online',()=>{if(getPending())void commitPending({announce:false});void pullNewerDiary();});
-window.addEventListener('focus',()=>{if(getPending())void commitPending({announce:false});void pullNewerDiary();});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(getPending())void commitPending({announce:false});void pullNewerDiary();}});
-setInterval(()=>{if(document.hidden)return;if(getPending())void commitPending({announce:false});else void pullNewerDiary();},30000);
+window.addEventListener('online',()=>{if(location.hash.startsWith('#tide-recover='))return;if(getPending())void commitPending({announce:false});void pullNewerDiary();});
+window.addEventListener('focus',()=>{if(location.hash.startsWith('#tide-recover='))return;if(getPending())void commitPending({announce:false});void pullNewerDiary();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!location.hash.startsWith('#tide-recover=')){if(getPending())void commitPending({announce:false});void pullNewerDiary();}});
+setInterval(()=>{if(document.hidden||location.hash.startsWith('#tide-recover='))return;if(getPending())void commitPending({announce:false});else void pullNewerDiary();},30000);
+
+// Recovery links contain the diary text only in the fragment. The static host
+// never receives it; only the authenticated diary endpoint receives it after
+// the user explicitly presses the restore button.
+function installRecovery(){
+  if(!location.hash.startsWith('#tide-recover='))return;
+  let payload;
+  try{payload=JSON.parse(decodeURIComponent(location.hash.slice('#tide-recover='.length)));}catch{return;}
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(payload?.date||'')||typeof payload.text!=='string'||payload.text.length>100000)return;
+  if(document.querySelector('#tide-recovery-banner'))return;
+  const banner=document.createElement('section');banner.id='tide-recovery-banner';
+  banner.style.cssText='position:fixed;inset:auto 12px 12px;z-index:99999;background:#182333;color:#fff;border:1px solid #88a9d0;border-radius:12px;padding:16px;max-width:650px;margin:auto;box-shadow:0 8px 30px #0008';
+  const message=document.createElement('p');message.textContent='Restore the supplied exact diary entry for '+payload.date+' ('+payload.text.trim().length+' characters). No other dates will be changed.';
+  const button=document.createElement('button');button.className='button primary';button.textContent='Restore and verify in Cloudflare';
+  const cancel=document.createElement('button');cancel.className='button ghost';cancel.textContent='Cancel';
+  const finish=()=>{history.replaceState(null,'',location.pathname+location.search);banner.remove();};
+  cancel.onclick=finish;
+  button.onclick=async()=>{
+    if(committing)return;
+    committing=true;button.disabled=true;cancel.disabled=true;
+    try{
+      const fresh=await refreshStatus(true);
+      if(!fresh.authenticated)throw new Error('Connect Cloud Sync in Settings on this same site, then press Restore again.');
+      let base;
+      try{base=(await cloudReadDay(payload.date)).entry;}catch{base=loadLocal().entries?.[payload.date];}
+      const queued=getPending();
+      if(queued?.date===payload.date&&String(queued.text||'').trim()!==payload.text.trim()){
+        // Keep any conflicting local pending entry in a separate recovery copy.
+        localStorage.setItem('tide_recovery_backup:'+payload.date,JSON.stringify(queued));
+      }
+      const oldDraft=loadDraft(payload.date);
+      if(oldDraft!==null&&oldDraft.trim()!==payload.text.trim()&&!isDiaryContinuation(oldDraft,payload.text)){
+        localStorage.setItem('tide_recovery_draft:'+payload.date,oldDraft);
+      }
+      const op=globalThis.crypto?.randomUUID?.()||'restore-'+Date.now();
+      await cloudWriteDay({date:payload.date,text:payload.text,baseText:base?.text||'',baseStamp:base?.updatedAt||'',localStamp:loadLocal().entries?.[payload.date]?.updatedAt||'',operationId:op,recover:true});
+      const proof=await cloudReadDay(payload.date);
+      if(proof.source!=='day-row'||proof.entry?.text!==payload.text.trim())throw new Error('Cloudflare did not independently return the exact restored text.');
+      if(getPending()?.date===payload.date)clearPending();
+      try{localStorage.removeItem('tide_draft:'+payload.date);}catch{}
+      publishDay(proof,true);
+      setDiaryStatus(payload.date,'Cloudflare confirmed exact restored entry ('+proof.entry.text.length+' characters; '+proof.etag+').');
+      message.textContent='Verified in Cloudflare: '+payload.date+' · '+proof.entry.text.length+' characters · '+proof.etag;
+      button.textContent='Done — verified';cancel.textContent='Close';cancel.disabled=false;
+      history.replaceState(null,'',location.pathname+location.search);
+      toast('Exact diary entry restored and verified in Cloudflare.');
+    }catch(error){message.textContent='Restore not verified: '+error.message;button.disabled=false;cancel.disabled=false;}
+    finally{committing=false;}
+  };
+  banner.append(message,button,cancel);document.body.append(banner);
+}
+installRecovery();
+window.addEventListener('hashchange',installRecovery);

@@ -1,7 +1,6 @@
 import { comparePassword,isAuthenticated,json } from '../../_lib/auth.js';
 import { mergeAndWrite,readCloud,validState } from '../../_lib/state.js';
-import { entryText,saveEntry } from '../../_lib/diary.js';
-import { dayReceipt,writeDiaryDay,DiaryConflict } from '../../_lib/diary-day.js';
+import { readDiaryDay,readCloudWithDiary,writeDiaryDay,DiaryConflict } from '../../_lib/diary-day.js';
 import { cloudStorageFailure } from '../../_lib/cloud-errors.js';
 
 const DATE_RE=/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
@@ -28,13 +27,17 @@ async function shortcutAuthorize(context,body={}){
   return comparePassword(context.env,code);
 }
 
+const shortcutInitialized=new WeakMap();
 async function ensureShortcutQueue(env){
-  await env.TIDE_DB.prepare(`CREATE TABLE IF NOT EXISTS tide_shortcut_queue (
+  let pending=shortcutInitialized.get(env.TIDE_DB);
+  if(pending)return pending;
+  pending=env.TIDE_DB.prepare(`CREATE TABLE IF NOT EXISTS tide_shortcut_queue (
     id TEXT PRIMARY KEY,
     date TEXT NOT NULL,
     text TEXT NOT NULL,
     created_at TEXT NOT NULL
-  )`).run();
+  )`).run().catch(error=>{shortcutInitialized.delete(env.TIDE_DB);throw error;});
+  shortcutInitialized.set(env.TIDE_DB,pending);return pending;
 }
 
 async function queueShortcutEntry(context,date,text){
@@ -47,38 +50,22 @@ async function queueShortcutEntry(context,date,text){
   return {ok:true,queued:true,id,date};
 }
 
-async function flushShortcutQueue(context){
+async function flushShortcutQueue(context,onlyDate=null){
   await ensureShortcutQueue(context.env);
-  const pendingResult=await context.env.TIDE_DB
-    .prepare('SELECT id,date,text FROM tide_shortcut_queue ORDER BY created_at ASC')
-    .all();
-  const pending=(pendingResult?.results||[]).filter(row=>DATE_RE.test(clean(row?.date,10))&&clean(row?.text,4000));
+  const query=onlyDate
+    ?context.env.TIDE_DB.prepare('SELECT id,date,text FROM tide_shortcut_queue WHERE date=?1 ORDER BY created_at ASC').bind(onlyDate)
+    :context.env.TIDE_DB.prepare('SELECT id,date,text FROM tide_shortcut_queue ORDER BY created_at ASC');
+  const pending=(await query.all()).results||[];
   if(!pending.length)return;
-
+  // Existing pre-migration shortcut IDs are still honored. New shortcut writes
+  // are idempotent in the per-date row and do not rewrite the large snapshot.
   const current=await readCloud(context.env);
-  if(!current.state)return;
-  const state=structuredClone(current.state);
-  state.settings||={};
-  const applied=new Set(Array.isArray(state.settings.shortcutAppliedIds)?state.settings.shortcutAppliedIds:[]);
-  let changed=false;
-
+  const already=new Set(current.state?.settings?.shortcutAppliedIds||[]);
   for(const row of pending){
     const id=clean(row.id,120),date=clean(row.date,10),text=clean(row.text,4000);
-    if(!id||applied.has(id))continue;
-    const previous=entryText(state.entries?.[date]);
-    saveEntry(state,date,previous?`${previous}, ${text}`:text);
-    applied.add(id);
-    changed=true;
-  }
-
-  if(changed){
-    state.settings.shortcutAppliedIds=[...applied].slice(-500);
-    await mergeAndWrite(context.env,state);
-  }
-
-  for(const row of pending){
-    const id=clean(row.id,120);
-    if(id)await context.env.TIDE_DB.prepare('DELETE FROM tide_shortcut_queue WHERE id=?1').bind(id).run();
+    if(!id||!DATE_RE.test(date)||!text)continue;
+    if(!already.has(id))await writeDiaryDay(context.env,{date,text,operationId:id,append:true});
+    await context.env.TIDE_DB.prepare('DELETE FROM tide_shortcut_queue WHERE id=?1').bind(id).run();
   }
 }
 
@@ -93,13 +80,15 @@ export async function onRequestGet(context){
 
   if(!await normalAuthorize(context))return json({error:'Unauthorized.'},401);
   try{
-    await flushShortcutQueue(context);
-    const current=await readCloud(context.env);
     const date=url.searchParams.get('diary');
     if(date!==null){
       if(!DATE_RE.test(date))return json({error:'Invalid date.'},400);
-      return json(dayReceipt(current.state,date,current.etag));
+      // A queued shortcut or oversized history must not block a saved day.
+      try{await flushShortcutQueue(context,date);}catch{ /* retry later; queue remains */ }
+      return json(await readDiaryDay(context.env,date));
     }
+    await flushShortcutQueue(context);
+    const current=await readCloudWithDiary(context.env);
     return json({state:current.state,etag:current.etag});
   }catch(error){const failure=cloudStorageFailure(error);return json({error:failure.error,code:failure.code,retryAt:failure.retryAt||null},failure.status)}
 }
@@ -123,11 +112,12 @@ export async function onRequestPost(context){
     if(url.searchParams.has('diary')){
       const date=url.searchParams.get('diary');
       if(!DATE_RE.test(date)||typeof body?.text!=='string'||body.text.length>100000||typeof body.operationId!=='string'||!body.operationId||body.operationId.length>160)return json({error:'Invalid diary save.'},400);
-      try{return json(await writeDiaryDay(context.env,{...body,date}));}
+      try{return json(await writeDiaryDay(context.env,{date,text:body.text,operationId:body.operationId,baseStamp:body.baseStamp,baseText:body.baseText,localStamp:body.localStamp,recover:body.recover===true}));}
       catch(error){if(error instanceof DiaryConflict)return json({error:error.message},409);throw error;}
     }
     if(!validState(body?.state))return json({error:'Invalid T.I.D.E. state.'},400);
     const saved=await mergeAndWrite(context.env,body.state);
-    return json({ok:true,state:saved.state,etag:saved.etag});
+    const merged=await readCloudWithDiary(context.env);
+    return json({ok:true,state:merged.state,etag:merged.etag||saved.etag});
   }catch(error){const failure=cloudStorageFailure(error);return json({error:failure.error,code:failure.code,retryAt:failure.retryAt||null},failure.status)}
 }
