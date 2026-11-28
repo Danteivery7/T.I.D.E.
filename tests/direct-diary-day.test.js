@@ -5,7 +5,7 @@ import {readCloud,mergeAndWrite} from '../functions/_lib/state.js';
 import {freshState} from '../engine.js';
 import {onRequestGet,onRequestPost} from '../functions/api/tide/state.js';
 import {sessionCookie} from '../functions/_lib/auth.js';
-import {cloudReadDay,cloudWriteDay,applyDayReceipt,loadLocal} from '../storage.js';
+import {cloudReadDay,cloudWriteDay,applyDayReceipt,loadLocal,mergeStates,hasNewerDiaryEntries} from '../storage.js';
 function fakeD1(){
  let stored=null,version=0;const days=new Map(),db={legacyBlocked:false,legacyWrites:0,legacyReads:0,dayWrites:0,prepare(sql){return {args:[],bind(...args){this.args=args;return this;},
  async first(){
@@ -118,4 +118,17 @@ test('shortcut replays are idempotent and preserve dedicated date changes',async
  const repeated=await writeDiaryDay(env,{date,text:'new event',operationId:'shortcut-1',append:true});
  assert.equal(repeated.entry.text,next.entry.text);
  assert.equal(first.entry.text,old.replace(/[,\s]+$/,'')+', new event');
+});
+
+test('server diary revisions beat clock-skewed local entries and prevent a later stale full pull',()=>{
+ const local=initial(),remote=initial();
+ local.entries[date]={text:'stale local version',updatedAt:'2099-01-01T00:00:00.000Z',revisions:[]};
+ remote.entries[date]={text:now,updatedAt:'2026-11-28T18:00:00.000Z',cloudDiaryRow:true,cloudRevision:2,revisions:[]};
+ assert.ok(hasNewerDiaryEntries(remote,local));
+ const merged=mergeStates(local,remote);
+ assert.equal(merged.entries[date].text,now);
+ const stale=initial();stale.entries[date]={...local.entries[date],cloudDiaryRow:true,cloudRevision:1};
+ assert.equal(mergeStates(merged,stale).entries[date].text,now);
+ assert.equal(mergeStates(merged,local).entries[date].text,now);
+ assert.equal(merged.entries['2026-11-29'].text,'future plan');
 });

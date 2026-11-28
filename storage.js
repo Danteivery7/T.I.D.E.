@@ -108,6 +108,19 @@ function newer(a,b){
   if(!a)return b;if(!b)return a;
   return rowStamp(b)>rowStamp(a)?b:a;
 }
+// Confirmed diary revisions are ordered by the server, not device clocks.
+function diaryWinner(a,b){
+  if(!a)return b;if(!b)return a;
+  const ar=Number(a.cloudRevision||0),br=Number(b.cloudRevision||0);
+  if(ar||br){if(ar!==br)return br>ar?b:a;}
+  if(Boolean(a.cloudDiaryRow)!==Boolean(b.cloudDiaryRow))return b.cloudDiaryRow?b:a;
+  return newer(a,b);
+}
+function mergeDiaryEntries(local={},remote={}){
+  const out={...local};
+  for(const [date,row] of Object.entries(remote||{}))out[date]=diaryWinner(out[date],row);
+  return out;
+}
 function mergeMapByTime(local={},remote={}){
   const out={...local};
   for(const [key,value] of Object.entries(remote||{}))out[key]=newer(out[key],value);
@@ -135,7 +148,7 @@ function mergeOccurrences(localRows=[],remoteRows=[],localEntries={},remoteEntri
     const le=localEntries?.[date],re=remoteEntries?.[date];
     const ls=String(le?.updatedAt||''),rs=String(re?.updatedAt||'');
     let rows;
-    if(le||re)rows=re&&(!le||rs>ls)?remoteRows:localRows;
+    if(le||re)rows=re&&diaryWinner(le,re)===re?remoteRows:localRows;
     else rows=[...remoteRows,...localRows];
     for(const x of rows){
       if(x?.source!=='detected'||x.date!==date)continue;
@@ -148,7 +161,7 @@ export function mergeStates(local,remote){
   if(!remote)return migrate(local);
   if(!local)return migrate(remote);
   const l=migrate(local),r=migrate(remote),out=migrate({...r,...l});
-  out.entries=mergeMapByTime(l.entries,r.entries);
+  out.entries=mergeDiaryEntries(l.entries,r.entries);
   out.monthlyReviews=mergeMapByTime(l.monthlyReviews,r.monthlyReviews);
   out.yearlyReviews=mergeMapByTime(l.yearlyReviews,r.yearlyReviews);
   out.occurrences=mergeOccurrences(l.occurrences,r.occurrences,l.entries,r.entries);
@@ -179,7 +192,7 @@ export function loadLocal(){
 // Compare each independent diary date, not the globally newest timestamp.
 export function hasNewerDiaryEntries(candidate,baseline){
   const existing=baseline?.entries||{};
-  return Object.entries(candidate?.entries||{}).some(([date,row])=>row&&(!existing[date]||rowStamp(row)>rowStamp(existing[date])));
+  return Object.entries(candidate?.entries||{}).some(([date,row])=>row&&(!existing[date]||diaryWinner(existing[date],row)===row&&(rowStamp(row)!==rowStamp(existing[date])||row.text!==existing[date].text||row.cloudRevision!==existing[date].cloudRevision)));
 }
 export function diaryEntryMatches(state,{date,text}={}){
   const row=state?.entries?.[date];
@@ -195,7 +208,7 @@ export function applyCloudSnapshot(remote){
   try{pendingDate=JSON.parse(localStorage.getItem('tide_pending_cloud_save_v2')||'null')?.date;}catch{}
   for(const [date,row] of Object.entries(merged.entries||{})){
     const prior=before.entries?.[date];
-    if(date===pendingDate||rowStamp(row)<=rowStamp(prior))continue;
+    if(date===pendingDate||row===prior||diaryWinner(prior,row)!==row)continue;
     const draft=loadDraft(date);
     if(draft!==null&&(draft.trim()===String(prior?.text??'').trim()||draft.trim()===String(row?.text??'').trim()))clearDraft(date);
   }
@@ -346,7 +359,8 @@ export function applyDayReceipt(receipt,{confirmed=false}={}){
   const {date,entry,occurrences}=receipt;
   const local=loadLocal(),old=local.entries?.[date];
   if(!entry)return null;
-  const accept=confirmed||receipt.source==='day-row'&&old?.text!==entry.text||!old||rowStamp(entry)>rowStamp(old)||isDiaryContinuation(old?.text,entry.text);
+  if(!confirmed&&Number(old?.cloudRevision||0)>Number(entry.cloudRevision||0)&&receipt.source==='day-row')return null;
+  const accept=confirmed||receipt.source==='day-row'&&(old?.text!==entry.text||old?.cloudRevision!==entry.cloudRevision)||!old||rowStamp(entry)>rowStamp(old)||isDiaryContinuation(old?.text,entry.text);
   const sameText=old?.text===entry.text;
   if(!accept&&!sameText)return null;
   if(accept){
@@ -361,9 +375,9 @@ export function applyDayReceipt(receipt,{confirmed=false}={}){
   if(redundant)clearDraft(date);
   return accept||redundant?local:null;
 }
-export async function cloudPull(){
-  // Pending local changes always reach D1 before an older cloud snapshot is allowed to come back down.
-  if(readOutbox())await flushSharedSync();
+export async function cloudPull({flush=true}={}){
+  // Background readers must never wait on a failed upload.
+  if(flush&&readOutbox())await flushSharedSync();
   const result=await jsonFetch('/api/tide/state',{method:'GET',headers:{},cache:'no-store'});
   if(!Object.prototype.hasOwnProperty.call(result,'state')||(result.state!==null&&(!result.state?.entries||!result.etag)))throw new Error('Shared storage returned no valid diary snapshot.');
   return result;

@@ -15,7 +15,7 @@ async function getDayRow(env,date){
  const row=await env.TIDE_DB.prepare('SELECT revision,payload FROM tide_diary_days WHERE date=?1').bind(date).first();
  return row?{revision:Number(row.revision),...JSON.parse(row.payload)}:null;
 }
-function rowReceipt(date,row){return {ok:true,date,entry:row.entry,occurrences:row.occurrences||[],etag:'day:'+row.revision,source:'day-row'};}
+function rowReceipt(date,row){return {ok:true,date,entry:{...row.entry,cloudDiaryRow:true,cloudRevision:row.revision},occurrences:row.occurrences||[],etag:'day:'+row.revision,source:'day-row'};}
 export function dayReceipt(state,date,etag){return {ok:true,date,entry:state?.entries?.[date]||null,etag,occurrences:(state?.occurrences||[]).filter(x=>x.date===date&&x.source==='detected'),source:'legacy'};}
 export async function readDiaryDay(env,date){
  const row=await getDayRow(env,date);
@@ -33,7 +33,7 @@ export async function readCloudWithDiary(env){
  const state=legacy.state||{version:1,entries:{},occurrences:[],settings:{},monthlyReviews:{},yearlyReviews:{}};
  const changed=new Set(rows.map(row=>row.date));
  state.entries||={};state.occurrences=(state.occurrences||[]).filter(x=>!(x.source==='detected'&&changed.has(x.date)));
- for(const row of rows){const data=JSON.parse(row.payload);state.entries[row.date]=data.entry;state.occurrences.push(...(data.occurrences||[]));}
+ for(const row of rows){const data=JSON.parse(row.payload);state.entries[row.date]={...data.entry,cloudDiaryRow:true,cloudRevision:Number(row.revision)};state.occurrences.push(...(data.occurrences||[]));}
  return {...legacy,state,etag:legacy.etag||'day-rows'};
 }
 export class DiaryConflict extends Error{constructor(){super('This day has a different cloud edit. Your local text is preserved; review the shared copy before saving again.');}}
