@@ -1,4 +1,4 @@
-import { cloudPull, cloudStatus, flushSharedSync, loadLocal, mergeStates, saveDraft, saveLocal } from './storage.js';
+import { applyCloudSnapshot, cloudPull, cloudPush, cloudStatus, diaryEntryMatches, flushSharedSync, hasNewerDiaryEntries, loadDraft, loadLocal, saveDraft } from './storage.js';
 
 const root=document.querySelector('#view-root');
 const toastRegion=document.querySelector('#toast-region');
@@ -33,7 +33,7 @@ function selectedDate(){
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 }
 function currentPayload(){return {date:selectedDate(),text:root?.querySelector('#day-editor')?.value||'',queuedAt:new Date().toISOString()};}
-function setPending(payload){try{localStorage.setItem(PENDING_KEY,JSON.stringify(payload||currentPayload()));}catch{}}
+function setPending(payload){try{localStorage.setItem(PENDING_KEY,JSON.stringify(payload||currentPayload()));return true;}catch{return false;}}
 function getPending(){try{return JSON.parse(localStorage.getItem(PENDING_KEY)||'null');}catch{return null;}}
 function clearPending(){try{localStorage.removeItem(PENDING_KEY);}catch{}}
 function decorate(){
@@ -41,9 +41,13 @@ function decorate(){
   const auto=root?.querySelector('#autosync');if(auto){const label=auto.closest('label');if(label)label.style.display='none';}
   const pill=document.querySelector('#sync-pill span:last-child');if(pill&&status.authenticated)pill.textContent='Shared cloud ready';
 }
-function latestEntryStamp(state){
-  let latest='';for(const entry of Object.values(state?.entries||{})){const stamp=String(entry?.updatedAt||'');if(stamp>latest)latest=stamp;}return latest;
+function notifyIncoming(remote){
+  const local=loadLocal();
+  if(!hasNewerDiaryEntries(remote,local))return;
+  const merged=applyCloudSnapshot(remote);
+  document.dispatchEvent(new CustomEvent('tide:cloud-diary-updated',{detail:{state:merged}}));
 }
+function pendingIsSame(a,b){return a?.queuedAt===b?.queuedAt&&a?.date===b?.date&&a?.text===b?.text;}
 
 async function commitPending({announce=true}={}){
   if(committing)return false;
@@ -53,23 +57,37 @@ async function commitPending({announce=true}={}){
     const fresh=await refreshStatus(true);
     if(!fresh.authenticated)throw new Error(fresh.configured?'Cloud Sync is not connected on this device.':'Shared Cloudflare storage is not configured.');
     if(announce){removeSaveToasts();toast('Saving across devices…');}
-    // The diary's Save Day handler has already persisted its update and queued
-    // the complete state. Flush that existing outbox instead of uploading it again.
-    // An empty outbox means a parallel automatic flush already completed.
-    const pushed=await flushSharedSync();
-    if(pushed?.ok===false)throw new Error('Cloudflare did not confirm the save.');
-    const latest=getPending();
-    if(latest?.queuedAt===pending.queuedAt&&latest?.date===pending.date&&latest?.text===pending.text)clearPending();
+    // An empty outbox or a successful POST does not prove this date survived
+    // the server merge. Verify the exact text by a fresh D1 read.
+    if(!diaryEntryMatches(loadLocal(),pending))throw new Error('This exact entry has not been saved locally yet. Press Save Day again.');
+    await flushSharedSync();
+    let pulled=await cloudPull();
+    if(!pendingIsSame(getPending(),pending))return false;
+    if(!diaryEntryMatches(pulled.state,pending)){
+      const local=loadLocal(),localEntry=local.entries?.[pending.date],remoteEntry=pulled.state?.entries?.[pending.date];
+      // Recover an earlier false success, but never silently replace a newer
+      // edit already stored by another device.
+      if(diaryEntryMatches(local,pending)&&(!remoteEntry||String(localEntry.updatedAt||'')>String(remoteEntry.updatedAt||''))){
+        await cloudPush(local);
+        pulled=await cloudPull();
+      }
+    }
+    if(!pendingIsSame(getPending(),pending))return false;
+    if(!diaryEntryMatches(pulled.state,pending))throw new Error('The shared copy does not match this entry. Review your local text and save again.');
+    notifyIncoming(pulled.state);
+    clearPending();
     status.authenticated=true;
     removeSaveToasts();
     if(announce)toast('Day saved across devices.');
     decorate();
     return true;
   }catch(error){
-    if(pending?.date)saveDraft(pending.date,pending.text||'');
+    if(pending?.date&&pendingIsSame(getPending(),pending)){
+      try{const draft=loadDraft(pending.date);if(draft===null||draft===pending.text)saveDraft(pending.date,pending.text||'');}catch{}
+    }
     if(/Unauthorized|not connected/i.test(String(error?.message||error)))status.authenticated=false;
     removeSaveToasts();
-    if(announce)toast(`Cloud save failed: ${error.message}. Your draft is preserved and T.I.D.E. will retry automatically.`,'bad');
+    if(announce)toast(`Cloud save not verified: ${error.message} Keep your local entry; T.I.D.E. will retry.`,'bad');
     return false;
   }finally{
     committing=false;
@@ -84,18 +102,22 @@ async function pullNewerDiary(){
   incomingCheck=true;
   try{
     const fresh=await refreshStatus(true);if(!fresh.authenticated)return;
-    const local=loadLocal(),pulled=await cloudPull();if(!pulled?.state)return;
-    if(latestEntryStamp(pulled.state)<=latestEntryStamp(local))return;
-    const merged=mergeStates(local,pulled.state);saveLocal(merged);
-    const editor=root?.querySelector('#day-editor');
-    if(editor&&document.activeElement===editor)return;
-    location.reload();
+    let pulled=await cloudPull();
+    if(getPending()||committing)return;
+    const local=loadLocal();
+    // Repair previously acknowledged local-only dates, retaining newer cloud edits.
+    if(hasNewerDiaryEntries(local,pulled.state)){
+      await cloudPush(local);
+      pulled=await cloudPull();
+    }
+    notifyIncoming(pulled.state);
   }catch{}finally{incomingCheck=false;}
 }
 
 await refreshStatus();
 decorate();
 if(getPending())void commitPending({announce:false});
+else void pullNewerDiary();
 
 document.addEventListener('click',async event=>{
   const button=event.target.closest('#save-day');if(!button)return;
@@ -108,7 +130,10 @@ document.addEventListener('click',async event=>{
     toast(fresh.configured?'Cloud Sync is not connected on this device. Open Settings and connect once; your draft is preserved.':'Shared Cloudflare storage is not configured. Your draft is preserved.','bad');
     return;
   }
-  setPending(payload);
+  if(!setPending(payload)){
+    event.preventDefault();event.stopImmediatePropagation();
+    toast('Cannot queue this save. Keep the editor open and copy your text before retrying.','bad');return;
+  }
   setTimeout(()=>void commitPending({announce:true}),0);
 },true);
 

@@ -5,7 +5,7 @@ import {
   saveYearlyReview, shiftDay, splitEvents, trackerDefinition, trackerTotal, yearOf
 } from './engine.js';
 import {
-  clearDraft, cloudLogin, cloudLogout, cloudPull, cloudPush, cloudStatus, exportState, importStateObject,
+  applyCloudSnapshot, clearDraft, cloudLogin, cloudLogout, cloudPull, cloudPush, cloudStatus, exportState, importStateObject,
   loadDraft, loadLocal, mergeStates, saveDraft, saveLocal
 } from './storage.js';
 import { fetchPeriodMusic } from './spotify.js';
@@ -250,7 +250,7 @@ function todayView(){
 }
 // Save Day writes once to the durable outbox. shared-save.js confirms the same write
 // with Cloudflare; do not schedule a second full-database upload here.
-function saveCurrentDay(date,text){saveEntry(state,date,text);persist();clearDraft(date);toast('Day saved locally.');render();}
+function saveCurrentDay(date,text){clearTimeout(draftTimer);state=mergeStates(state,loadLocal());saveEntry(state,date,text);persist();clearDraft(date);toast('Day saved locally.');render();}
 function showVersions(date){const revisions=state.entries?.[date]?.revisions||[];openModal('Version History',revisions.length?revisions.map((r,i)=>`<div class="result-row"><b>${new Date(r.savedAt).toLocaleString()}</b><div class="small muted" style="margin-top:7px">${esc(r.text).slice(0,500)}</div><button class="button" data-restore="${i}" style="margin-top:10px">Restore</button></div>`).join(''):`<div class="muted">No earlier saved versions yet.</div>`,'SAFE HISTORY');modal.querySelectorAll('[data-restore]').forEach(b=>b.onclick=()=>{const r=revisions[Number(b.dataset.restore)];if(r){saveEntry(state,date,r.text);persist();closeModal();render();toast('Earlier version restored.')}})}
 
 function tideCalendarCell(date,isCurrentMonth,holidays,review){
@@ -1400,10 +1400,19 @@ function settingsView(){const defs=allTrackerDefinitions(state);root.innerHTML=`
 }
 
 async function syncCloud(){if(!cloud.authenticated)return toast('Connect cloud sync first.','bad');try{const pulled=await cloudPull();const merged=mergeStates(state,pulled.state);state=merged;persist();const pushed=await cloudPush(state,pulled.etag);cloud.etag=pushed.etag||pulled.etag;toast('Cloud and local data synchronized.');render()}catch(e){toast(`Sync failed: ${e.message}`,'bad')}}
-async function pullCloud(silent=false){try{const r=await cloudPull();state=mergeStates(state,r.state);cloud.etag=r.etag;persist();if(!silent)toast('Cloud data loaded.')}catch(e){if(!silent)toast(e.message,'bad')}}
+async function pullCloud(silent=false){try{const r=await cloudPull();state=mergeStates(state,applyCloudSnapshot(r.state));cloud.etag=r.etag;if(!silent)toast('Cloud data loaded.')}catch(e){if(!silent)toast(e.message,'bad')}}
 async function bootstrapCloud(){const status=await cloudStatus();cloud={...cloud,...status,checked:true};if(status.authenticated){cloud.authenticated=true;await pullCloud(true)}updateSyncPill();render()}
 function updateSyncPill(){const pill=document.querySelector('#sync-pill');pill.innerHTML=`<span class="sync-dot"></span><span>${cloud.authenticated?'Cloud ready · local-first':cloud.configured?'Cloud available · locked':'Local-first'}</span>`}
 function render(){const date=presentationDate(),period=!['today','on-this-day'].includes(view);setThemeForDate(root,date,period?[]:personalCalendarEvents(state,date),{period});updateSyncPill();switch(view){case'today':todayView();break;case'calendar':calendarView();break;case'on-this-day':onThisDayView();break;case'monthly':monthlyView();break;case'yearly':yearlyView();break;case'trackers':trackersView();break;case'finances':financeView();break;case'health':healthView();break;case'music':musicExplorerView();break;case'records':recordsView();break;case'ask':askView();break;case'history':historyView();break;case'settings':settingsView();break;default:todayView()}document.dispatchEvent(new Event('tide:view-rendered'))}
+// Apply remote entries to the running app without reloading over typed text.
+document.addEventListener('tide:cloud-diary-updated',event=>{
+  state=mergeStates(state,event.detail.state);
+  const editor=root.querySelector('#day-editor');
+  if(editor&&editor.value!==editor.defaultValue)return;
+  if(modal.open||document.querySelector('dialog[open]'))return;
+  if(view==='today'){clearTimeout(draftTimer);render();}
+  else if(['calendar','on-this-day','monthly','yearly','trackers','records','history'].includes(view)&&!document.activeElement?.matches('input,textarea,select'))render();
+});
 render();bootstrapCloud();
 // A new gaming snapshot can change session totals without changing diary entries.
 // Repaint only read-only reporting pages; never interrupt the Today editor.

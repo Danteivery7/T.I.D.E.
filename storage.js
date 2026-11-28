@@ -176,6 +176,31 @@ export function loadLocal(){
   // itself needlessly rebuilds large historical Health/Finance records.
   return pending?.stateRef==='local'?local:pending?.state?mergeStates(local,pending.state):local;
 }
+// Compare each independent diary date, not the globally newest timestamp.
+export function hasNewerDiaryEntries(candidate,baseline){
+  const existing=baseline?.entries||{};
+  return Object.entries(candidate?.entries||{}).some(([date,row])=>row&&(!existing[date]||rowStamp(row)>rowStamp(existing[date])));
+}
+export function diaryEntryMatches(state,{date,text}={}){
+  const row=state?.entries?.[date];
+  return Boolean(row&&typeof row.text==='string'&&row.text===String(text??'').trim());
+}
+// Cloud reads must not enqueue another write. Keep genuine unsaved drafts.
+export function applyCloudSnapshot(remote){
+  const before=loadLocal();
+  if(!remote)return before;
+  const merged=mergeStates(before,remote);
+  rawWriteLocal(merged);
+  let pendingDate=null;
+  try{pendingDate=JSON.parse(localStorage.getItem('tide_pending_cloud_save_v2')||'null')?.date;}catch{}
+  for(const [date,row] of Object.entries(merged.entries||{})){
+    const prior=before.entries?.[date];
+    if(date===pendingDate||rowStamp(row)<=rowStamp(prior))continue;
+    const draft=loadDraft(date);
+    if(draft!==null&&(draft.trim()===String(prior?.text??'').trim()||draft.trim()===String(row?.text??'').trim()))clearDraft(date);
+  }
+  return merged;
+}
 export function saveLocal(state){
   state=migrate(state);state.updatedAt=new Date().toISOString();
   localStorage.setItem(LOCAL_KEY,JSON.stringify(state));
@@ -219,8 +244,9 @@ async function pushEnvelope(envelope){
   }
   let body={};try{body=await response.json();}catch{}
   if(!response.ok)throw new Error(body.error||`Shared sync failed (${response.status})`);
+  if(body.ok!==true||!body.state?.entries||!body.etag)throw new Error('Shared storage returned no verified save receipt.');
   const latest=loadLocal();
-  const confirmed=body.state?mergeStates(latest,body.state):latest;
+  const confirmed=mergeStates(latest,body.state);
   rawWriteLocal(confirmed);
   clearEnvelope(envelope.id);
   return {...body,ok:body.ok!==false,state:confirmed};
@@ -298,7 +324,9 @@ export async function cloudLogout(){return jsonFetch('/api/auth/logout',{method:
 export async function cloudPull(){
   // Pending local changes always reach D1 before an older cloud snapshot is allowed to come back down.
   if(readOutbox())await flushSharedSync();
-  return jsonFetch('/api/tide/state',{method:'GET',headers:{}});
+  const result=await jsonFetch('/api/tide/state',{method:'GET',headers:{},cache:'no-store'});
+  if(!Object.prototype.hasOwnProperty.call(result,'state')||(result.state!==null&&(!result.state?.entries||!result.etag)))throw new Error('Shared storage returned no valid diary snapshot.');
+  return result;
 }
 export async function cloudPush(state,etag=null){
   const next=migrate(state);next.updatedAt=String(next.updatedAt||new Date().toISOString());
