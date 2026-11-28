@@ -195,7 +195,7 @@ function installRecovery(){
         localStorage.setItem('tide_recovery_draft:'+payload.date,oldDraft);
       }
       const op=globalThis.crypto?.randomUUID?.()||'restore-'+Date.now();
-      await cloudWriteDay({date:payload.date,text:payload.text,baseText:base?.text||'',baseStamp:base?.updatedAt||'',localStamp:loadLocal().entries?.[payload.date]?.updatedAt||'',operationId:op,recover:true});
+      await cloudWriteDay({date:payload.date,text:payload.text,baseText:base?.text||'',baseStamp:base?.updatedAt||'',baseRevisions:base?.revisions||[],localStamp:loadLocal().entries?.[payload.date]?.updatedAt||'',operationId:op,recover:true});
       const proof=await cloudReadDay(payload.date);
       if(proof.source!=='day-row'||proof.entry?.text!==payload.text.trim())throw new Error('Cloudflare did not independently return the exact restored text.');
       if(getPending()?.date===payload.date)clearPending();

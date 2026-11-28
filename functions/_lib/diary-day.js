@@ -37,14 +37,21 @@ export async function readCloudWithDiary(env){
  return {...legacy,state,etag:legacy.etag||'day-rows'};
 }
 export class DiaryConflict extends Error{constructor(){super('This day has a different cloud edit. Your local text is preserved; review the shared copy before saving again.');}}
-export async function writeDiaryDay(env,{date,text,baseStamp='',baseText='',localStamp='',operationId='',recover=false,append=false}){
+export async function writeDiaryDay(env,{date,text,baseStamp='',baseText='',localStamp='',operationId='',recover=false,append=false,baseRevisions=[]}){
  await ensureDays(env);
  for(let attempt=0;attempt<6;attempt++){
   const row=await getDayRow(env,date);
   let old=row?.entry,oldOccurrences=row?.occurrences||[],legacyUnavailable=false;
   if(!row){
-   try{const prior=await readDiaryDay(env,date);old=prior.entry;oldOccurrences=prior.occurrences||[];}
-   catch(error){if(!recover)throw error;legacyUnavailable=true;old=baseText?{text:String(baseText),updatedAt:baseStamp,revisions:[]}:null;}
+   if(recover){
+    // Explicit authenticated recovery must not even load the historical
+    // snapshot. Its original contents stay untouched, including revisions.
+    legacyUnavailable=true;
+    const revisions=Array.isArray(baseRevisions)?baseRevisions.filter(x=>typeof x?.text==='string'&&typeof x?.savedAt==='string').slice(0,20):[];
+    old=baseText?{text:String(baseText),updatedAt:baseStamp,revisions}:null;
+   }else{
+    const prior=await readDiaryDay(env,date);old=prior.entry;oldOccurrences=prior.occurrences||[];
+   }
   }
   const previous=textOf(old),applied=new Set(row?.applied||[]);
   if(append&&applied.has(operationId))return rowReceipt(date,row);

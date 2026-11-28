@@ -83,7 +83,12 @@ export async function onRequestGet(context){
     const date=url.searchParams.get('diary');
     if(date!==null){
       if(!DATE_RE.test(date))return json({error:'Invalid date.'},400);
-      // A queued shortcut or oversized history must not block a saved day.
+      // Verify the saved date before doing any optional shortcut/history work.
+      const receipt=await readDiaryDay(context.env,date);
+      if(receipt.source==='day-row'){
+        if(typeof context.waitUntil==='function')context.waitUntil(flushShortcutQueue(context,date).catch(()=>{}));
+        return json(receipt);
+      }
       try{await flushShortcutQueue(context,date);}catch{ /* retry later; queue remains */ }
       return json(await readDiaryDay(context.env,date));
     }
@@ -112,7 +117,7 @@ export async function onRequestPost(context){
     if(url.searchParams.has('diary')){
       const date=url.searchParams.get('diary');
       if(!DATE_RE.test(date)||typeof body?.text!=='string'||body.text.length>100000||typeof body.operationId!=='string'||!body.operationId||body.operationId.length>160)return json({error:'Invalid diary save.'},400);
-      try{return json(await writeDiaryDay(context.env,{date,text:body.text,operationId:body.operationId,baseStamp:body.baseStamp,baseText:body.baseText,localStamp:body.localStamp,recover:body.recover===true}));}
+      try{return json(await writeDiaryDay(context.env,{date,text:body.text,operationId:body.operationId,baseStamp:body.baseStamp,baseText:body.baseText,localStamp:body.localStamp,recover:body.recover===true,baseRevisions:body.baseRevisions}));}
       catch(error){if(error instanceof DiaryConflict)return json({error:error.message},409);throw error;}
     }
     if(!validState(body?.state))return json({error:'Invalid T.I.D.E. state.'},400);

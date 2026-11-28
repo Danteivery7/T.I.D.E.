@@ -7,10 +7,10 @@ import {onRequestGet,onRequestPost} from '../functions/api/tide/state.js';
 import {sessionCookie} from '../functions/_lib/auth.js';
 import {cloudReadDay,cloudWriteDay,applyDayReceipt,loadLocal} from '../storage.js';
 function fakeD1(){
- let stored=null,version=0;const days=new Map(),db={legacyBlocked:false,legacyWrites:0,dayWrites:0,prepare(sql){return {args:[],bind(...args){this.args=args;return this;},
+ let stored=null,version=0;const days=new Map(),db={legacyBlocked:false,legacyWrites:0,legacyReads:0,dayWrites:0,prepare(sql){return {args:[],bind(...args){this.args=args;return this;},
  async first(){
   if(sql.includes('FROM tide_diary_days'))return days.get(this.args[0])||null;
-  if(sql.includes('FROM tide_state')){if(db.legacyBlocked)throw Error('legacy record unavailable');return version?{version,json:stored}:null;}
+  if(sql.includes('FROM tide_state')){db.legacyReads++;if(db.legacyBlocked)throw Error('legacy record unavailable');return version?{version,json:stored}:null;}
   throw Error(sql);
  },
  async all(){
@@ -78,7 +78,7 @@ test('old draft cannot mask the same already-synchronized saved day',()=>{
 
 test('a dedicated diary row saves and reads even when historical database access fails',async()=>{
  const env={TIDE_DB:fakeD1()};await mergeAndWrite(env,initial());
- env.TIDE_DB.legacyBlocked=true;
+ env.TIDE_DB.legacyBlocked=true;const legacyReads=env.TIDE_DB.legacyReads;
  const first=await writeDiaryDay(env,{date,text:now,baseText:old,baseStamp:'2026-11-28T14:00:00.000Z',operationId:'restore',recover:true});
  assert.equal(first.source,'day-row');
  assert.equal((await readDiaryDay(env,date)).entry.text,now);
@@ -86,6 +86,7 @@ test('a dedicated diary row saves and reads even when historical database access
  const updated=await writeDiaryDay(env,{date,text:later,baseText:now,baseStamp:first.entry.updatedAt,operationId:'next'});
  assert.equal(updated.entry.text,later);
  assert.equal(env.TIDE_DB.legacyWrites,1);
+ assert.equal(env.TIDE_DB.legacyReads,legacyReads,'explicit recovery and subsequent day reads/writes must never load history');
  env.TIDE_DB.legacyBlocked=false;
  assert.equal((await readCloud(env)).state.entries[date].text,old);
  assert.equal((await readCloudWithDiary(env)).state.entries['2026-11-29'].text,'future plan');
