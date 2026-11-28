@@ -48,3 +48,15 @@ test('phone saves and two devices independently read exact day even when entire-
   }
  }finally{globalThis.fetch=priorFetch;if(priorStorage===undefined)delete globalThis.localStorage;else globalThis.localStorage=priorStorage;}
 });
+
+test('old draft cannot mask the same already-synchronized saved day',()=>{
+ const prior=globalThis.localStorage,values=new Map();
+ globalThis.localStorage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,String(v)),removeItem:k=>values.delete(k)};
+ try{
+  const state=initial();state.entries[date].text=now;
+  localStorage.setItem('tide_state_v1',JSON.stringify(state));localStorage.setItem('tide_draft:'+date,old);
+  assert.ok(applyDayReceipt(dayReceipt(state,date,'1')));
+  assert.equal(localStorage.getItem('tide_draft:'+date),null);
+  assert.equal(loadLocal().entries[date].text,now);
+ }finally{if(prior===undefined)delete globalThis.localStorage;else globalThis.localStorage=prior;}
+});

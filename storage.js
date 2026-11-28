@@ -338,18 +338,28 @@ export async function cloudWriteDay(pending){
   return result;
 }
 export function saveLocalDiary(state){rawWriteLocal(state);return state;}
+export function isDiaryContinuation(shorter,longer){
+  const a=String(shorter??'').trim(),b=String(longer??'').trim();
+  return Boolean(a&&b.length>a.length&&b.startsWith(a)&&(/^[,\s]/.test(b.slice(a.length))||a.endsWith(',')));
+}
 export function applyDayReceipt(receipt,{confirmed=false}={}){
   const {date,entry,occurrences}=receipt;
   const local=loadLocal(),old=local.entries?.[date];
-  if(!entry||(!confirmed&&old&&rowStamp(entry)<=rowStamp(old)))return null;
-  local.entries[date]=entry;
-  local.occurrences=[...local.occurrences.filter(x=>!(x.date===date&&x.source==='detected')),...(occurrences||[])];
-  rawWriteLocal(local);
+  if(!entry)return null;
+  const accept=confirmed||!old||rowStamp(entry)>rowStamp(old)||isDiaryContinuation(old?.text,entry.text);
+  const sameText=old?.text===entry.text;
+  if(!accept&&!sameText)return null;
+  if(accept){
+    local.entries[date]=entry;
+    local.occurrences=[...local.occurrences.filter(x=>!(x.date===date&&x.source==='detected')),...(occurrences||[])];
+    rawWriteLocal(local);
+  }
   const draft=loadDraft(date),trimmed=String(draft??'').trim();
   // Keep genuinely divergent drafts. A prefix already present in the newer
   // shared entry contains no unique text and cannot mask the full entry.
-  if(draft!==null&&(trimmed===String(old?.text??'').trim()||trimmed===entry.text||(trimmed&&entry.text.startsWith(trimmed)&&(/^[,\s]/.test(entry.text.slice(trimmed.length))||trimmed.endsWith(',')))))clearDraft(date);
-  return local;
+  const redundant=draft!==null&&(trimmed===String(old?.text??'').trim()||trimmed===entry.text||isDiaryContinuation(trimmed,entry.text));
+  if(redundant)clearDraft(date);
+  return accept||redundant?local:null;
 }
 export async function cloudPull(){
   // Pending local changes always reach D1 before an older cloud snapshot is allowed to come back down.

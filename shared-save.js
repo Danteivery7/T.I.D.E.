@@ -1,4 +1,4 @@
-import { applyCloudSnapshot, applyDayReceipt, cloudReadDay, cloudWriteDay, cloudPull, cloudStatus, hasNewerDiaryEntries, loadDraft, loadLocal, saveDraft } from './storage.js';
+import { applyCloudSnapshot, applyDayReceipt, cloudReadDay, cloudWriteDay, cloudPull, cloudStatus, hasNewerDiaryEntries, isDiaryContinuation, loadDraft, loadLocal, saveDraft } from './storage.js';
 
 const root=document.querySelector('#view-root');
 const toastRegion=document.querySelector('#toast-region');
@@ -100,8 +100,16 @@ async function pullNewerDiary(){
     if(getPending()||committing)return;
     const date=selectedDate();
     if(date){
-      const receipt=await cloudReadDay(date);
+      let receipt=await cloudReadDay(date);
       if(getPending()||committing)return;
+      const local=loadLocal().entries?.[date],remote=receipt.entry;
+      // Recover an already-saved local-only continuation from an older build.
+      // A shorter or divergent local copy must never overwrite shared text.
+      if(local?.text&&(!remote||isDiaryContinuation(remote.text,local.text))){
+        await cloudWriteDay({date,text:local.text,baseText:remote?.text||'',baseStamp:remote?.updatedAt||'',localStamp:local.updatedAt,operationId:'recovery-'+date+'-'+String(local.updatedAt||'')});
+        receipt=await cloudReadDay(date);
+        if(getPending()||committing)return;
+      }
       const updated=applyDayReceipt(receipt);
       if(updated)document.dispatchEvent(new CustomEvent('tide:cloud-diary-updated',{detail:{state:updated}}));
     }

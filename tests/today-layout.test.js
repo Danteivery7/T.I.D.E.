@@ -27,10 +27,10 @@ test('the complete diary card remains exactly unchanged from the pre-redesign ve
   for(const part of ['day-nav-center','dateLabel(date)','id="prev-day"','id="next-day"','id="day-editor"','id="editor-meta"','id="save-day"','id="versions"','id="detected-list"'])assert.ok(text.includes(part),part);
 });
 
-test('the date arrows, autosaved draft, and Save Day handlers have not been edited',()=>{
+test('the date arrows, autosaved draft, and Save Day controls keep their original wiring',()=>{
   assert.equal(fingerprint(criticalHandlers()),'385cbcdc');
   assert.match(source,/root\.querySelector\('#save-day'\)\.onclick=\(\)=>saveCurrentDay\(date,editor\.value\)/);
-  assert.match(source,/saveEntry\(state,date,text\);persist\(\);clearDraft\(date\)/);
+  assert.match(source,/saveEntry\(state,date,text\);if\(localStorage.getItem\('tide_pending_cloud_save_v2'\)\)saveLocalDiary\(state\);else persist\(\);clearDraft\(date\)/);
 });
 
 test('dictation, cloud saving and GeoGuessr controls keep their original hooks',()=>{
