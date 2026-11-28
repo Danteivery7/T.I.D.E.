@@ -246,9 +246,14 @@ async function pushEnvelope(envelope){
   if(!response.ok)throw new Error(body.error||`Shared sync failed (${response.status})`);
   if(body.ok!==true||!body.state?.entries||!body.etag)throw new Error('Shared storage returned no verified save receipt.');
   const latest=loadLocal();
-  const confirmed=mergeStates(latest,body.state);
-  rawWriteLocal(confirmed);
+  const remoteDiaryChanged=hasNewerDiaryEntries(body.state,latest);
+  const confirmed=applyCloudSnapshot(body.state);
   clearEnvelope(envelope.id);
+  // POST replies can also contain changes from another device. Publish them
+  // now; a later GET would see the already-merged local copy and miss them.
+  if(remoteDiaryChanged&&typeof document!=='undefined'){
+    document.dispatchEvent(new CustomEvent('tide:cloud-diary-updated',{detail:{state:confirmed}}));
+  }
   return {...body,ok:body.ok!==false,state:confirmed};
 }
 

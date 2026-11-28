@@ -75,3 +75,23 @@ test('save confirmation checks exact remote text and incoming sync does not relo
   assert.match(app,/editor.value!==editor.defaultValue/);
   assert.match(build,/shortcut-resume-sync\.js/);
 });
+
+test('a POST receipt containing another device edit clears stale drafts and notifies the running app',async()=>{
+  const previousFetch=globalThis.fetch,previousStorage=globalThis.localStorage,previousDocument=globalThis.document;
+  const remote=edited(),local=base(),notifications=[];
+  globalThis.localStorage=device();
+  globalThis.document={dispatchEvent:event=>notifications.push(event.detail.state)};
+  localStorage.setItem('tide_draft:'+date,'old phone entry');
+  globalThis.fetch=async()=>Response.json({ok:true,state:remote,etag:'2'});
+  try{
+    await cloudPush(local);
+    assert.equal(loadLocal().entries[date].text,'new phone entry');
+    assert.equal(localStorage.getItem('tide_draft:'+date),null);
+    assert.equal(notifications.length,1);
+    assert.equal(notifications[0].entries[date].text,'new phone entry');
+  }finally{
+    globalThis.fetch=previousFetch;
+    if(previousStorage===undefined)delete globalThis.localStorage;else globalThis.localStorage=previousStorage;
+    if(previousDocument===undefined)delete globalThis.document;else globalThis.document=previousDocument;
+  }
+});
