@@ -326,6 +326,31 @@ export async function cloudLogin(password){
   return result;
 }
 export async function cloudLogout(){return jsonFetch('/api/auth/logout',{method:'POST',body:'{}'});}
+// Independent authenticated per-day sync, without waiting on the full history.
+export async function cloudReadDay(date){
+  const result=await jsonFetch('/api/tide/state?diary='+encodeURIComponent(date),{method:'GET',headers:{},cache:'no-store'});
+  if(result.ok!==true||result.date!==date||!Object.prototype.hasOwnProperty.call(result,'entry'))throw new Error('Invalid diary read receipt.');
+  return result;
+}
+export async function cloudWriteDay(pending){
+  const result=await jsonFetch('/api/tide/state?diary='+encodeURIComponent(pending.date),{method:'POST',cache:'no-store',body:JSON.stringify(pending)});
+  if(result.ok!==true||result.date!==pending.date||result.entry?.text!==String(pending.text??'').trim()||!result.etag)throw new Error('Shared diary did not confirm the exact text.');
+  return result;
+}
+export function saveLocalDiary(state){rawWriteLocal(state);return state;}
+export function applyDayReceipt(receipt,{confirmed=false}={}){
+  const {date,entry,occurrences}=receipt;
+  const local=loadLocal(),old=local.entries?.[date];
+  if(!entry||(!confirmed&&old&&rowStamp(entry)<=rowStamp(old)))return null;
+  local.entries[date]=entry;
+  local.occurrences=[...local.occurrences.filter(x=>!(x.date===date&&x.source==='detected')),...(occurrences||[])];
+  rawWriteLocal(local);
+  const draft=loadDraft(date),trimmed=String(draft??'').trim();
+  // Keep genuinely divergent drafts. A prefix already present in the newer
+  // shared entry contains no unique text and cannot mask the full entry.
+  if(draft!==null&&(trimmed===String(old?.text??'').trim()||trimmed===entry.text||(trimmed&&entry.text.startsWith(trimmed)&&(/^[,\s]/.test(entry.text.slice(trimmed.length))||trimmed.endsWith(',')))))clearDraft(date);
+  return local;
+}
 export async function cloudPull(){
   // Pending local changes always reach D1 before an older cloud snapshot is allowed to come back down.
   if(readOutbox())await flushSharedSync();

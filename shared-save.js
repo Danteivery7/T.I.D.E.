@@ -1,4 +1,4 @@
-import { applyCloudSnapshot, cloudPull, cloudPush, cloudStatus, diaryEntryMatches, flushSharedSync, hasNewerDiaryEntries, loadDraft, loadLocal, saveDraft } from './storage.js';
+import { applyCloudSnapshot, applyDayReceipt, cloudReadDay, cloudWriteDay, cloudPull, cloudStatus, hasNewerDiaryEntries, loadDraft, loadLocal, saveDraft } from './storage.js';
 
 const root=document.querySelector('#view-root');
 const toastRegion=document.querySelector('#toast-region');
@@ -14,7 +14,7 @@ function toast(message,type='good'){
 function removeSaveToasts(){
   toastRegion?.querySelectorAll('.toast').forEach(el=>{
     const text=el.textContent?.trim()||'';
-    if(/Day saved locally|Cloud sync complete|Saving across devices|Day saved across devices|Shared save failed/i.test(text))el.remove();
+    if(/Day saved locally|Cloud sync complete|Saving across devices|Day saved across devices|Shared save failed|Cloud save not verified/i.test(text))el.remove();
   });
 }
 async function refreshStatus(force=false){
@@ -32,7 +32,10 @@ function selectedDate(){
   if(Number.isNaN(d.getTime()))return null;
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 }
-function currentPayload(){return {date:selectedDate(),text:root?.querySelector('#day-editor')?.value||'',queuedAt:new Date().toISOString()};}
+function currentPayload(){
+  const date=selectedDate(),old=loadLocal().entries?.[date],queuedAt=new Date().toISOString();
+  return {date,text:root?.querySelector('#day-editor')?.value||'',queuedAt,baseStamp:old?.updatedAt||'',baseText:old?.text||'',operationId:globalThis.crypto?.randomUUID?.()||queuedAt+'-'+Math.random()};
+}
 function setPending(payload){try{localStorage.setItem(PENDING_KEY,JSON.stringify(payload||currentPayload()));return true;}catch{return false;}}
 function getPending(){try{return JSON.parse(localStorage.getItem(PENDING_KEY)||'null');}catch{return null;}}
 function clearPending(){try{localStorage.removeItem(PENDING_KEY);}catch{}}
@@ -57,24 +60,16 @@ async function commitPending({announce=true}={}){
     const fresh=await refreshStatus(true);
     if(!fresh.authenticated)throw new Error(fresh.configured?'Cloud Sync is not connected on this device.':'Shared Cloudflare storage is not configured.');
     if(announce){removeSaveToasts();toast('Saving across devices…');}
-    // An empty outbox or a successful POST does not prove this date survived
-    // the server merge. Verify the exact text by a fresh D1 read.
-    if(!diaryEntryMatches(loadLocal(),pending))throw new Error('This exact entry has not been saved locally yet. Press Save Day again.');
-    await flushSharedSync();
-    let pulled=await cloudPull();
+    // Send only this date, then read the exact text back independently.
+    const local=loadLocal(),row=local.entries?.[pending.date];
+    const request={...pending,operationId:pending.operationId||pending.queuedAt,localStamp:row?.updatedAt||pending.queuedAt};
+    if(!pending.operationId){request.baseStamp=row?.updatedAt||pending.queuedAt;request.baseText='';}
+    await cloudWriteDay(request);
+    const receipt=await cloudReadDay(pending.date);
     if(!pendingIsSame(getPending(),pending))return false;
-    if(!diaryEntryMatches(pulled.state,pending)){
-      const local=loadLocal(),localEntry=local.entries?.[pending.date],remoteEntry=pulled.state?.entries?.[pending.date];
-      // Recover an earlier false success, but never silently replace a newer
-      // edit already stored by another device.
-      if(diaryEntryMatches(local,pending)&&(!remoteEntry||String(localEntry.updatedAt||'')>String(remoteEntry.updatedAt||''))){
-        await cloudPush(local);
-        pulled=await cloudPull();
-      }
-    }
-    if(!pendingIsSame(getPending(),pending))return false;
-    if(!diaryEntryMatches(pulled.state,pending))throw new Error('The shared copy does not match this entry. Review your local text and save again.');
-    notifyIncoming(pulled.state);
+    if(receipt.entry?.text!==String(pending.text??'').trim())throw new Error('The independently read shared copy does not match your entry.');
+    const merged=applyDayReceipt(receipt,{confirmed:true});
+    if(merged)document.dispatchEvent(new CustomEvent('tide:cloud-diary-updated',{detail:{state:merged}}));
     clearPending();
     status.authenticated=true;
     removeSaveToasts();
@@ -102,15 +97,17 @@ async function pullNewerDiary(){
   incomingCheck=true;
   try{
     const fresh=await refreshStatus(true);if(!fresh.authenticated)return;
-    let pulled=await cloudPull();
     if(getPending()||committing)return;
-    const local=loadLocal();
-    // Repair previously acknowledged local-only dates, retaining newer cloud edits.
-    if(hasNewerDiaryEntries(local,pulled.state)){
-      await cloudPush(local);
-      pulled=await cloudPull();
+    const date=selectedDate();
+    if(date){
+      const receipt=await cloudReadDay(date);
+      if(getPending()||committing)return;
+      const updated=applyDayReceipt(receipt);
+      if(updated)document.dispatchEvent(new CustomEvent('tide:cloud-diary-updated',{detail:{state:updated}}));
     }
-    notifyIncoming(pulled.state);
+    // A failed full-history upload cannot prevent the selected day from arriving.
+    const pulled=await cloudPull();
+    if(!getPending()&&!committing)notifyIncoming(pulled.state);
   }catch{}finally{incomingCheck=false;}
 }
 
@@ -129,6 +126,12 @@ document.addEventListener('click',async event=>{
     if(fresh.authenticated){button.click();return;}
     toast(fresh.configured?'Cloud Sync is not connected on this device. Open Settings and connect once; your draft is preserved.':'Shared Cloudflare storage is not configured. Your draft is preserved.','bad');
     return;
+  }
+  const prior=getPending();
+  if(prior&&prior.date!==payload.date){
+    event.preventDefault();event.stopImmediatePropagation();
+    try{saveDraft(payload.date,payload.text);}catch{}
+    toast('Another date is waiting for cloud confirmation. Your current draft is preserved.','bad');return;
   }
   if(!setPending(payload)){
     event.preventDefault();event.stopImmediatePropagation();

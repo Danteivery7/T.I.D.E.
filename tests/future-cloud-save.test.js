@@ -48,10 +48,11 @@ test('November 28 and dates beyond preserve the exact routine across D1 save and
   assert.equal(Object.keys(loaded.entries).filter(x=>x>='2026-11-27').length,5);
 });
 
-test('Save Day shares the existing durable outbox and reads the actual selected future date',()=>{
+test('Save Day writes the exact date independently of the whole-state queue',()=>{
   const shared=read('shared-save.js'),app=read('app.js');
   assert.match(shared,/querySelector\('#today-date-jump'\)\?\.value/);
-  assert.match(shared,/await flushSharedSync\(\)/);
+  assert.match(shared,/await cloudWriteDay\(request\)/);
+  assert.match(shared,/await cloudReadDay\(pending.date\)/);
   assert.doesNotMatch(shared,/cloudPush\(local,null\)/);
   const saveDay=app.match(/function saveCurrentDay\(date,text\)\{[^\n]+/);
   assert.ok(saveDay,'Save Day handler remains registered');

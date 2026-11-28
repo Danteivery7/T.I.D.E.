@@ -84,10 +84,12 @@ export function mergeStates(remote,incoming){
   out.updatedAt=new Date().toISOString();
   return out;
 }
-export async function mergeAndWrite(env,incoming){
+export async function mutateCloud(env,transform){
   await ensureTable(env);
   for(let attempt=0;attempt<5;attempt++){
-    const current=await readCloud(env),merged=mergeStates(current.state,incoming),text=await encodeCloudState(merged),ts=new Date().toISOString();
+    const current=await readCloud(env),merged=await transform(current.state);
+    if(merged===current.state)return {state:current.state,etag:current.etag};
+    const text=await encodeCloudState(merged),ts=new Date().toISOString();
     if(current.version===0){
       const inserted=await env.TIDE_DB.prepare('INSERT OR IGNORE INTO tide_state (id,version,json,updated_at) VALUES (?1,1,?2,?3)').bind(ROW_ID,text,ts).run();
       if(Number(inserted?.meta?.changes||0)===1)return {state:merged,etag:'1'};
@@ -98,3 +100,4 @@ export async function mergeAndWrite(env,incoming){
   }
   throw new Error('Shared database changed too many times. Save again.');
 }
+export async function mergeAndWrite(env,incoming){return mutateCloud(env,current=>mergeStates(current,incoming));}

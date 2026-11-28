@@ -6,7 +6,7 @@ import {
 } from './engine.js';
 import {
   applyCloudSnapshot, clearDraft, cloudLogin, cloudLogout, cloudPull, cloudPush, cloudStatus, exportState, importStateObject,
-  loadDraft, loadLocal, mergeStates, saveDraft, saveLocal
+  loadDraft, loadLocal, mergeStates, saveDraft, saveLocal, saveLocalDiary
 } from './storage.js';
 import { fetchPeriodMusic } from './spotify.js';
 import { activityRange, gamingRecordHighlights, hours as gamingHours, platformLabel } from './gaming-data.js';
@@ -217,14 +217,14 @@ function relevantDetections(date){return (state.occurrences||[]).filter(x=>x.dat
 function monthReview(key=selectedMonth){return state.monthlyReviews?.[key]||{}}
 
 function todayView(){
-  const date=selectedDate;const saved=entryText(date);const draft=loadDraft(date);const suggested=!saved&&!draft&&date>=isoToday()&&!localStorage.getItem('tide:preamble-dismissed:'+date)?proposedDiaryHeading(state,date):'';const text=draft!==null?draft:(saved||suggested);const isToday=date===isoToday();const det=relevantDetections(date);const review=monthReview(date.slice(0,7));const otd=onThisDayRows(date).filter(x=>x.date!==date).slice(0,3);const streak=dailyChallengeStreaks(state);const geo=geoguessr10kRecord(state);
+  const date=selectedDate;const saved=entryText(date);const draft=loadDraft(date);const suggested=!saved&&!draft&&date>=isoToday()&&!localStorage.getItem('tide:preamble-dismissed:'+date)?proposedDiaryHeading(state,date):'';const text=draft!==null?draft:(saved||suggested);const divergentDraft=draft!==null&&Boolean(saved)&&draft.trim()!==saved.trim();const isToday=date===isoToday();const det=relevantDetections(date);const review=monthReview(date.slice(0,7));const otd=onThisDayRows(date).filter(x=>x.date!==date).slice(0,3);const streak=dailyChallengeStreaks(state);const geo=geoguessr10kRecord(state);
   root.innerHTML=`${pageHead(isToday?'Today':dateLabel(date,{weekday:false}),isToday?'Your day is the focus. Type naturally, use commas, and save whenever you want.':'Historical days stay fully editable and keep revision history.')}
     <div class="today-date-jump-bar"><label class="today-date-jump">Jump to a different date <input id="today-date-jump" type="date" value="${esc(date)}" min="2020-01-01" max="2100-12-31" aria-label="Jump to any diary date"></label></div>
     <div class="hero-day today-home">
       <section class="card day-card">
         <div class="day-nav"><button class="icon-button" id="prev-day">‹</button><div class="day-nav-center"><div class="eyebrow">${isToday?'CURRENT DAY':'DIARY ENTRY'}</div><h1>${esc(dateLabel(date))}</h1><div class="day-status"><span class="status-dot"></span>${saved?`Saved · ${eventCount(date)} events`:(isToday?'In progress':'No saved entry')}</div></div><button class="icon-button" id="next-day">›</button></div>
         <div class="editor-wrap"><textarea id="day-editor" class="editor" spellcheck="true" placeholder="Woke up, got up, edited, showered and got dressed, ...">${esc(text)}</textarea><div class="editor-meta" id="editor-meta">${splitEvents(text).length} recognized chunks · draft saves locally</div></div>
-        <div class="editor-actions"><div class="small muted" id="save-note">Typing never calls Netlify. Save writes locally first.</div><div class="chip-row"><button class="button ghost" id="versions">Version history</button><button class="button primary" id="save-day">Save Day</button></div></div>
+        ${divergentDraft?`<div class="callout"><b>Local draft differs from saved diary.</b> <button class="button ghost" id="show-shared-day">View saved copy</button></div>`:'' }<div class="editor-actions"><div class="small muted" id="save-note">Typing never calls Netlify. Save writes locally first.</div><div class="chip-row"><button class="button ghost" id="versions">Version history</button><button class="button primary" id="save-day">Save Day</button></div></div>
         <div class="section-title">T.I.D.E. NOTICED</div><div class="detected-list" id="detected-list">${det.length?det.map(d=>`<div class="detected-item"><span>${esc(trackerDefinition(state,d.trackerId).name)}</span><b>${d.value!=null?fmt(d.value):d.result?esc(d.result):`+${d.count}`}</b></div>`).join(''):`<div class="muted small">Save the day and detected trackers will appear here. You can correct anything from Trackers.</div>`}</div>
       </section>
       <div class="today-home-overview">
@@ -245,12 +245,13 @@ function todayView(){
   root.querySelector('#next-day').onclick=()=>{selectedDate=shiftDay(date,1);selectedMonth=selectedDate.slice(0,7);selectedYear=yearOf(selectedDate);render()};
   root.querySelector('#today-date-jump').onchange=e=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(e.target.value))return;selectedDate=e.target.value;selectedMonth=selectedDate.slice(0,7);selectedYear=yearOf(selectedDate);render()};
   const editor=root.querySelector('#day-editor');editor.addEventListener('input',()=>{clearTimeout(draftTimer);root.querySelector('#editor-meta').textContent=`${splitEvents(editor.value).length} recognized chunks · local draft`;draftTimer=setTimeout(()=>saveDraft(date,editor.value),450)});
+  const sharedCopy=root.querySelector('#show-shared-day');if(sharedCopy)sharedCopy.onclick=()=>openModal('Saved diary copy',`<p style="white-space:pre-wrap">${esc(saved)}</p><p class="small muted">Your local draft is unchanged.</p>`,'SAVED COPY');
   if(suggested)editor.addEventListener('change',()=>{if(!editor.value.startsWith(suggested))localStorage.setItem('tide:preamble-dismissed:'+date,'1')});
   root.querySelector('#save-day').onclick=()=>saveCurrentDay(date,editor.value);root.querySelector('#versions').onclick=()=>showVersions(date);root.querySelector('#open-otd').onclick=()=>{onThisDayDate=date;setView('on-this-day')};root.querySelector('#open-month').onclick=()=>{selectedMonth=date.slice(0,7);setView('monthly')};root.querySelector('#open-records').onclick=()=>setView('records');root.querySelectorAll('.otd-item').forEach(x=>x.onclick=()=>openDay(x.dataset.date));
 }
 // Save Day writes once to the durable outbox. shared-save.js confirms the same write
 // with Cloudflare; do not schedule a second full-database upload here.
-function saveCurrentDay(date,text){clearTimeout(draftTimer);state=mergeStates(state,loadLocal());saveEntry(state,date,text);persist();clearDraft(date);toast('Day saved locally.');render();}
+function saveCurrentDay(date,text){clearTimeout(draftTimer);state=mergeStates(state,loadLocal());saveEntry(state,date,text);if(localStorage.getItem('tide_pending_cloud_save_v2'))saveLocalDiary(state);else persist();clearDraft(date);toast('Day saved locally.');render();}
 function showVersions(date){const revisions=state.entries?.[date]?.revisions||[];openModal('Version History',revisions.length?revisions.map((r,i)=>`<div class="result-row"><b>${new Date(r.savedAt).toLocaleString()}</b><div class="small muted" style="margin-top:7px">${esc(r.text).slice(0,500)}</div><button class="button" data-restore="${i}" style="margin-top:10px">Restore</button></div>`).join(''):`<div class="muted">No earlier saved versions yet.</div>`,'SAFE HISTORY');modal.querySelectorAll('[data-restore]').forEach(b=>b.onclick=()=>{const r=revisions[Number(b.dataset.restore)];if(r){saveEntry(state,date,r.text);persist();closeModal();render();toast('Earlier version restored.')}})}
 
 function tideCalendarCell(date,isCurrentMonth,holidays,review){
@@ -1408,7 +1409,7 @@ function render(){const date=presentationDate(),period=!['today','on-this-day'].
 document.addEventListener('tide:cloud-diary-updated',event=>{
   state=mergeStates(state,event.detail.state);
   const editor=root.querySelector('#day-editor');
-  if(editor&&editor.value!==editor.defaultValue)return;
+  if(editor&&editor.value!==editor.defaultValue){try{saveDraft(selectedDate,editor.value);}catch{}return;}
   if(modal.open||document.querySelector('dialog[open]'))return;
   if(view==='today'){clearTimeout(draftTimer);render();}
   else if(['calendar','on-this-day','monthly','yearly','trackers','records','history'].includes(view)&&!document.activeElement?.matches('input,textarea,select'))render();

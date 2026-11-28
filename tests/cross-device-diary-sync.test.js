@@ -69,8 +69,8 @@ test('HTTP 200 without a real cloud receipt retains the durable outbox',async()=
 test('save confirmation checks exact remote text and incoming sync does not reload the editor',()=>{
   const shared=read('shared-save.js'),app=read('app.js'),build=read('build.mjs');
   assert.match(shared,/await cloudPull\(\)/);
-  assert.match(shared,/diaryEntryMatches\(pulled.state,pending\)/);
-  assert.ok(shared.indexOf("if(!diaryEntryMatches(pulled.state,pending))throw")<shared.indexOf("toast('Day saved across devices.')"));
+  assert.match(shared,/receipt.entry\?\.text!==String\(pending.text/);
+  assert.ok(shared.indexOf("receipt.entry?.text!==String(pending.text")<shared.indexOf("toast('Day saved across devices.')"));
   assert.doesNotMatch(shared,/latestEntryStamp|location\.reload/);
   assert.match(app,/editor.value!==editor.defaultValue/);
   assert.match(build,/shortcut-resume-sync\.js/);

@@ -1,6 +1,7 @@
 import { comparePassword,isAuthenticated,json } from '../../_lib/auth.js';
 import { mergeAndWrite,readCloud,validState } from '../../_lib/state.js';
 import { entryText,saveEntry } from '../../_lib/diary.js';
+import { dayReceipt,writeDiaryDay,DiaryConflict } from '../../_lib/diary-day.js';
 import { cloudStorageFailure } from '../../_lib/cloud-errors.js';
 
 const DATE_RE=/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
@@ -94,6 +95,11 @@ export async function onRequestGet(context){
   try{
     await flushShortcutQueue(context);
     const current=await readCloud(context.env);
+    const date=url.searchParams.get('diary');
+    if(date!==null){
+      if(!DATE_RE.test(date))return json({error:'Invalid date.'},400);
+      return json(dayReceipt(current.state,date,current.etag));
+    }
     return json({state:current.state,etag:current.etag});
   }catch(error){const failure=cloudStorageFailure(error);return json({error:failure.error,code:failure.code,retryAt:failure.retryAt||null},failure.status)}
 }
@@ -114,6 +120,12 @@ export async function onRequestPost(context){
 
   if(!await normalAuthorize(context))return json({error:'Unauthorized.'},401);
   try{
+    if(url.searchParams.has('diary')){
+      const date=url.searchParams.get('diary');
+      if(!DATE_RE.test(date)||typeof body?.text!=='string'||body.text.length>100000||typeof body.operationId!=='string'||!body.operationId||body.operationId.length>160)return json({error:'Invalid diary save.'},400);
+      try{return json(await writeDiaryDay(context.env,{...body,date}));}
+      catch(error){if(error instanceof DiaryConflict)return json({error:error.message},409);throw error;}
+    }
     if(!validState(body?.state))return json({error:'Invalid T.I.D.E. state.'},400);
     const saved=await mergeAndWrite(context.env,body.state);
     return json({ok:true,state:saved.state,etag:saved.etag});
