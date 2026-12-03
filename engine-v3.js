@@ -51,7 +51,7 @@ export function montyMigrationAudit(state){
   const dated=cleanRecord();for(const row of rows)for(const k of recordFields)dated[k]+=row.dated[k];
   const expected=montyYearRecord(state,2026);
   // Once newer dates exist, the lifetime-derived figure is not the Dec 3 snapshot.
-  const asOfCutoff=!Object.keys(state?.monthlyReviews||{}).some(m=>m>'2026-12')&&!((state?.occurrences||[]).some(r=>r?.trackerId==='monty-dc'&&r.source==='manual'&&r.date>MONTY_AUDIT_END));
+  const asOfCutoff=v2.isoToday()<=MONTY_AUDIT_END&&!((state?.occurrences||[]).some(r=>r?.trackerId==='monty-dc'&&r.source==='manual'&&r.date>MONTY_AUDIT_END));
   return {rows,dated,expected,asOfCutoff,matched:asOfCutoff&&recordFields.every(k=>dated[k]===expected[k])&&rows.every(r=>!r.conflicts.length)};
 }
 
@@ -60,7 +60,7 @@ export function ensureSimpleCounters(state){
   state.settings||={};state.settings.migrations||={};state.tideCounters||={};state.monthlyReviews||={};
   if(!state.settings.migrations[MIGRATION]){
     state.tideCounters.dailyChallenge={current:INITIAL_DC,longest:INITIAL_DC,updatedAt:nowIso()};
-    state.tideCounters.montyOverall||={...INITIAL_MONTY_OVERALL,updatedAt:'2026-08-23T22:00:00.000Z'};
+    if(!state.tideCounters.montyOverall||(!Number(state.tideCounters.montyOverall.wins)&&!Number(state.tideCounters.montyOverall.losses)))state.tideCounters.montyOverall={...INITIAL_MONTY_OVERALL,updatedAt:'2026-08-23T22:00:00.000Z'};
     state.tideCounters.montyYears={...(state.tideCounters.montyYears||{}),[INITIAL_MONTY_YEAR.year]:{wins:INITIAL_MONTY_YEAR.wins,losses:INITIAL_MONTY_YEAR.losses,updatedAt:nowIso()}};
     const review=state.monthlyReviews[INITIAL_MONTY_MONTH.month]||{};
     state.monthlyReviews[INITIAL_MONTY_MONTH.month]={...review,versusTotals:{...(review.versusTotals||{}),'monty-dc':{wins:0,losses:3,ties:0}},updatedAt:nowIso()};
