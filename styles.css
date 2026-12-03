@@ -2387,3 +2387,23 @@ body.vice-city-season .trk-filter-tab.is-selected{background:linear-gradient(120
   .year-current-tracker-stats{grid-template-columns:1fr}
   #tracker-showcase .tracker-spotlight-row{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+/* Monty head-to-head: responsive five-card strip. */
+#tracker-showcase .monty-performance{margin-top:18px;padding-top:16px;border-top:1px solid rgba(161,151,197,.22)}
+.monty-performance-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:10px}
+.monty-performance-head h3{margin:4px 0 0;font-size:16px;line-height:1.2}
+.monty-performance-head>.small{text-align:right;max-width:300px;line-height:1.4}
+.monty-performance-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px}
+.monty-stat{min-width:0;display:flex;flex-direction:column;gap:6px;padding:12px 10px;border:1px solid rgba(167,154,215,.25);border-radius:12px;background:linear-gradient(145deg,rgba(117,99,172,.13),rgba(75,88,141,.08))}
+.monty-stat>span{font-size:10px;font-weight:800;line-height:1.3;text-transform:uppercase;letter-spacing:.04em}
+.monty-stat>b{font-size:clamp(20px,2.1vw,30px);line-height:1.05;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.monty-stat small{font-size:10px;line-height:1.35;color:inherit;opacity:.8}
+.monty-stat.monty-you{border-color:rgba(110,218,181,.36)}.monty-stat.monty-you>b{color:#75dbb8}
+.monty-stat.monty-opponent{border-color:rgba(192,159,255,.36)}.monty-stat.monty-opponent>b{color:#c5a9ff}
+.monty-rate-bar{display:flex;height:5px;overflow:hidden;border-radius:6px;background:rgba(148,148,173,.16);margin-top:2px}
+.monty-rate-bar i:first-child{background:#65cfa9}.monty-rate-bar i:last-child{background:#aa8deb}
+.monty-split{font-variant-numeric:tabular-nums}
+.monty-audit-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:9px 0;border-bottom:1px solid rgba(160,160,185,.18)}
+.monty-audit-row small{grid-column:1/-1;line-height:1.4;opacity:.78}
+@media(max-width:1160px){.monty-performance-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:650px){.monty-performance-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.monty-performance-head{align-items:flex-start;flex-direction:column;gap:5px}.monty-performance-head>.small{text-align:left}.monty-stat:last-child{grid-column:1/-1}}

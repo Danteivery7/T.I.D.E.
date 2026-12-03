@@ -1,10 +1,10 @@
-import {montyYearRecord,reconcileMontyYears} from './engine-v3.js';
+import {montyOverallRecord,montyMonthRecord,montyDatedResults,recordMontyResult,setMonthlyMontyBaseline,setMontyOverall} from './engine-v3.js';
 const KEY='tide_state_v1';
 const BASE_DATE='2026-08-23';
 const START_DATE='2026-04-28';
 const INITIAL_STREAK=118;
 const INITIAL_MONTH='2026-08';
-const INITIAL_OVERALL={wins:17,losses:53};
+const INITIAL_OVERALL={wins:47,losses:134};
 const MIGRATION='geo-performance-v1';
 const root=document.querySelector('#view-root');
 
@@ -59,7 +59,7 @@ function ensureCounters(s){
     changed=true;
   }
   if(has&&!s.tideCounters.montyYears[2026]){
-    reconcileMontyYears(s);
+    s.tideCounters.montyYears[2026]={wins:17,losses:53,updatedAt:now()};
     changed=true;
   }
   if(has&&!s.monthlyReviews?.[INITIAL_MONTH]?.versusTotals?.['monty-dc']){
@@ -86,10 +86,10 @@ function streak(s){
   };
 }
 function monthRecord(s,month=today().slice(0,7)){
-  return cleanRecord(shape(s).monthlyReviews?.[month]?.versusTotals?.['monty-dc']);
+  return montyMonthRecord(shape(s),month);
 }
-function overallRecord(s){return cleanRecord(shape(s).tideCounters.montyOverall);}
-function saveAndReload(s){reconcileMontyYears(s);write(s);location.reload();}
+function overallRecord(s){return montyOverallRecord(shape(s));}
+function saveAndReload(s){write(s);location.reload();}
 
 function plusOne(){
   const s=ensureCounters(read()),d=streak(s),date=today();
@@ -125,25 +125,18 @@ function setStreak(value){
   saveAndReload(s);
 }
 function setMonth(w,l){
-  const s=ensureCounters(read()),month=today().slice(0,7),old=s.monthlyReviews[month]||{};
-  s.monthlyReviews[month]={...old,versusTotals:{...(old.versusTotals||{}),'monty-dc':{wins:Math.max(0,Number(w)||0),losses:Math.max(0,Number(l)||0),ties:0}},updatedAt:now()};
-  saveAndReload(s);
+  const s=ensureCounters(read());
+  try{setMonthlyMontyBaseline(s,today().slice(0,7),{wins:Number(w),losses:Number(l)});saveAndReload(s);}catch(error){alert(error.message);}
 }
 function setOverall(w,l){
   const s=ensureCounters(read());
-  s.tideCounters.montyOverall={wins:Math.max(0,Number(w)||0),losses:Math.max(0,Number(l)||0),updatedAt:now()};
-  saveAndReload(s);
+  try{setMontyOverall(s,{wins:Number(w),losses:Number(l)});saveAndReload(s);}catch(error){alert(error.message);}
 }
 function monty(result){
-  const s=ensureCounters(read()),month=today().slice(0,7),year=Number(month.slice(0,4));
-  const m=monthRecord(s,month),a=overallRecord(s),y=montyYearRecord(s,year);
-  if(result==='win'){m.wins++;a.wins++;y.wins++;}else{m.losses++;a.losses++;y.losses++;}
-  const old=s.monthlyReviews[month]||{};
-  s.monthlyReviews[month]={...old,versusTotals:{...(old.versusTotals||{}),'monty-dc':{...m,ties:0}},updatedAt:now()};
-  s.tideCounters.montyOverall={...a,updatedAt:now()};
-  s.tideCounters.montyYears[year]={...y,updatedAt:now()};
-  s.occurrences.push({id:`monty:${crypto.randomUUID?.()||Date.now()}`,trackerId:'monty-dc',date:today(),count:1,result,source:'manual',logType:'monty-authoritative',snippet:`Daily Challenge vs Monty: ${result.toUpperCase()}`,createdAt:now()});
-  saveAndReload(s);
+  const s=ensureCounters(read()),date=today(),old=montyDatedResults(s).get(date);
+  if(old?.source==='manual'&&old.result===result&&!old.conflict){alert('This result is already recorded for today.');return;}
+  if((old?.conflict||(old?.result&&old.result!==result))&&!confirm('Correct today’s saved Monty result to '+result.toUpperCase()+'?'))return;
+  try{recordMontyResult(s,result,{date});saveAndReload(s);}catch(error){alert(error.message);}
 }
 
 function selectedDay(){
@@ -178,7 +171,7 @@ function injectTrackers(s){
     <div class="grid grid-3" style="margin-top:14px"><button id="gc-plus" class="button primary">↑ +1 Daily Challenge</button><button id="gc-win" class="button primary">WIN vs Monty</button><button id="gc-loss" class="button">LOSS vs Monty</button></div>
     <div class="section-title">CORRECT DAILY CHALLENGE</div><div class="filter-row"><input id="gc-dc" class="input" type="number" min="0" value="${d.current}" style="max-width:180px"><button id="gc-dc-set" class="button">Set Current Streak</button><button id="gc-reset" class="button ghost">Streak Lost / Reset</button></div>
     <div class="section-title">CORRECT THIS MONTH VS MONTY</div><div class="grid grid-2"><label class="label">Wins<input id="gc-mw" class="input" type="number" min="0" value="${m.wins}"></label><label class="label">Losses<input id="gc-ml" class="input" type="number" min="0" value="${m.losses}"></label></div><button id="gc-ms" class="button" style="margin-top:10px">Set This Month</button>
-    <div class="section-title">CORRECT ALL-TIME VS MONTY</div><div class="grid grid-2"><label class="label">Wins<input id="gc-aw" class="input" type="number" min="0" value="${a.wins}"></label><label class="label">Losses<input id="gc-al" class="input" type="number" min="0" value="${a.losses}"></label></div><button id="gc-as" class="button" style="margin-top:10px">Set All-Time</button>`;
+    <div class="section-title">CALCULATED ALL-TIME VS MONTY</div><div class="grid grid-2"><label class="label">Wins<input id="gc-aw" class="input" type="number" min="0" readonly value="${a.wins}"></label><label class="label">Losses<input id="gc-al" class="input" type="number" min="0" readonly value="${a.losses}"></label></div><button id="gc-as" class="button" style="margin-top:10px" disabled>Calculated from history</button>`;
   root.prepend(x);
   x.querySelector('#gc-plus').onclick=plusOne;
   x.querySelector('#gc-win').onclick=()=>monty('win');

@@ -5,8 +5,8 @@ const PAYLOADS=Array.from({length:13},(_,i)=>`/history/payload-${String(i+1).pad
 const SEED_UPDATED_AT='2026-08-23T22:00:00.000Z';
 const AUTHORITATIVE_COUNTERS={
   dailyChallenge:{current:118,longest:118,currentStart:'2026-04-28',lastCounted:'2026-08-23',longestStart:'2026-04-28',longestEnd:'2026-08-23',updatedAt:SEED_UPDATED_AT},
-  montyOverall:{wins:17,losses:53,updatedAt:SEED_UPDATED_AT},
-  montyYears:{2025:{wins:17,losses:53,updatedAt:SEED_UPDATED_AT},2026:{wins:0,losses:0,updatedAt:SEED_UPDATED_AT}},
+  montyOverall:{wins:47,losses:134,updatedAt:SEED_UPDATED_AT},
+  montyYears:{2025:{wins:30,losses:81,updatedAt:SEED_UPDATED_AT},2026:{wins:17,losses:53,updatedAt:SEED_UPDATED_AT}},
 };
 
 function hasSeed(state){return Boolean(state?.settings?.migrations?.[MIGRATION]);}
