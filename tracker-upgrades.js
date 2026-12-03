@@ -6,6 +6,7 @@ import {
 import { fetchPeriodMusic } from './spotify.js';
 import { LIFE_TRACKER_IDS, topTrackerDay } from './life-trackers.js';
 import { trackerDefinition } from './engine-v4.js';
+import {montyYearRecord,montyMigrationAudit} from './engine-v3.js';
 
 const root=document.querySelector('#view-root');
 const MIGRATION='authoritative-hk-collisions-alltime-v1';
@@ -97,6 +98,13 @@ function showcaseRow(name,subtitle,columns,key){
   return '<div class="tracker-row tracker-spotlight-row trk-spotlight--'+key+'" data-trk-feature="'+key+'"><div class="tracker-name trk-spotlight-name"><span class="trk-spotlight-icon trk-spotlight-icon--'+key+'" aria-hidden="true">'+(icons[key]||'✦')+'</span><span class="trk-spotlight-name-copy"><b>'+esc(name)+'</b><span class="tracker-status">'+esc(subtitle)+'</span></span></div>'+columns.map(c=>showcaseCell(c[0],c[1])).join('')+'<button type="button" class="button trk-spotlight-edit" data-special-edit="'+key+'">View / Add <span aria-hidden="true">↗</span></button></div>';
 }
 function editNumber(id,label,val){return '<label class="label">'+esc(label)+'<input id="'+id+'" class="input" type="number" min="0" step="1" value="'+Math.max(0,Number(val)||0)+'"></label>'}
+function montyAuditMarkup(s){
+  const a=montyMigrationAudit(s),wl=r=>r?String(r.wins)+'–'+String(r.losses):'Not saved';
+  const labels=['Aug 24–31','September','October','November','Dec 1–3'];
+  const rows=a.rows.map((r,i)=>'<div class="filter-row" style="justify-content:space-between"><b>'+labels[i]+'</b><span>'+wl(r.dated)+' logged · '+wl(r.saved)+' stored month'+(r.conflicts.length?' · '+r.conflicts.length+' conflicting day(s)':'')+'</span></div>').join('');
+  const status=a.matched?'Dated results reconcile with the year total.':a.asOfCutoff?'Dated results do not fully reconcile with the lifetime-derived year; missing or conflicting outcomes are not invented.':'This audit ends Dec 3; current totals can include later matches.';
+  return '<div class="section-title">MONTY HISTORY · 2026 AUDIT</div><p class="small muted">2025 carried record: '+wl(montyYearRecord(s,2025))+' · 2026: '+wl(montyYearRecord(s,2026))+' · All time: '+wl(s.tideCounters?.montyOverall)+'</p>'+rows+'<div class="filter-row" style="justify-content:space-between"><b>Aug 24–Dec 3 logged total</b><b>'+wl(a.dated)+'</b></div><p class="small muted">'+status+' Stored August and December month totals may include days outside the audit range.</p>';
+}
 function openShowcaseEditor(key){
   const s=ensureState(),month=isoToday().slice(0,7),dc=s.tideCounters?.dailyChallenge||{};
   const mo=s.monthlyReviews?.[month]?.versusTotals?.['monty-dc']||{},all=s.tideCounters?.montyOverall||{};
@@ -108,7 +116,7 @@ function openShowcaseEditor(key){
   if(key==='dc'){
     content='<p class="small muted">Correct your streak here. The main Trackers page remains read-only.</p>'+editNumber('edit-dc','Current streak',dc.current)+'<div class="tracker-edit-actions"><button class="button primary" id="save-dc">Set Current Streak</button><button class="button ghost" id="reset-dc">Streak Lost / Reset</button></div>';
   }else if(key==='monty'){
-    content='<p class="small muted">Edit this month and all-time separately. The quick Win and Loss buttons remain on the Trackers page.</p><div class="section-title">THIS MONTH</div><div class="grid grid-2">'+editNumber('edit-mw','Wins',mo.wins)+editNumber('edit-ml','Losses',mo.losses)+'</div><button class="button primary tracker-modal-save" id="save-month">Set This Month</button><div class="section-title">ALL TIME</div><div class="grid grid-2">'+editNumber('edit-aw','Wins',all.wins)+editNumber('edit-al','Losses',all.losses)+'</div><button class="button primary tracker-modal-save" id="save-all">Set All-Time</button>';
+    content='<p class="small muted">Edit this month and all-time separately. The quick Win and Loss buttons remain on the Trackers page.</p><div class="section-title">THIS MONTH</div><div class="grid grid-2">'+editNumber('edit-mw','Wins',mo.wins)+editNumber('edit-ml','Losses',mo.losses)+'</div><button class="button primary tracker-modal-save" id="save-month">Set This Month</button><div class="section-title">ALL TIME</div><div class="grid grid-2">'+editNumber('edit-aw','Wins',all.wins)+editNumber('edit-al','Losses',all.losses)+'</div><button class="button primary tracker-modal-save" id="save-all">Set All-Time</button>'+montyAuditMarkup(s);
   }else{
     const total=key==='tenk'?current10k(s):trackerTotal(s,key==='hk'?HK:COLLISIONS);
     content='<p class="small muted">Use the number arrows or type a total. Save applies the change.</p>'+editNumber('edit-total','Current '+(key==='tenk'?'streak':'all-time total'),total)+'<div class="tracker-edit-actions"><button class="button" id="minus-total">−1</button><button class="button" id="plus-total">+1</button><button class="button primary" id="save-total">Save number</button></div>';
@@ -134,7 +142,7 @@ function decorateTrackers(){
   if((root?.querySelector('.page-head h1')?.textContent||'')!=='Trackers')return;
   const geo=root.querySelector('#geo-controls'),table=root.querySelector('.tracker-table');if(!geo||!table||root.querySelector('#tracker-showcase'))return;
   const s=ensureState(),date=isoToday(),month=date.slice(0,7),year=Number(date.slice(0,4));
-  const dc=s.tideCounters?.dailyChallenge||{},mo=s.monthlyReviews?.[month]?.versusTotals?.['monty-dc']||{},yr=s.tideCounters?.montyYears?.[year]||{},all=s.tideCounters?.montyOverall||{};
+  const dc=s.tideCounters?.dailyChallenge||{},mo=s.monthlyReviews?.[month]?.versusTotals?.['monty-dc']||{},yr=montyYearRecord(s,year),all=s.tideCounters?.montyOverall||{};
   const wl=r=>String(Math.max(0,Number(r?.wins)||0))+'–'+String(Math.max(0,Number(r?.losses)||0));
   const ids=new Set(['daily-challenge','monty-dc','geoguessr-10k']);
   table.querySelectorAll('.tracker-row').forEach(row=>{if(ids.has(row.querySelector('[data-tracker]')?.dataset.tracker)){row.dataset.tideSpecialHidden='true';row.style.display='none'}});

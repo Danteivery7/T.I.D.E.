@@ -5,8 +5,8 @@ const PAYLOADS=Array.from({length:13},(_,i)=>`/history/payload-${String(i+1).pad
 const SEED_UPDATED_AT='2026-08-23T22:00:00.000Z';
 const AUTHORITATIVE_COUNTERS={
   dailyChallenge:{current:118,longest:118,currentStart:'2026-04-28',lastCounted:'2026-08-23',longestStart:'2026-04-28',longestEnd:'2026-08-23',updatedAt:SEED_UPDATED_AT},
-  montyOverall:{wins:28,losses:103,updatedAt:SEED_UPDATED_AT},
-  montyYears:{2026:{wins:28,losses:103,updatedAt:SEED_UPDATED_AT}},
+  montyOverall:{wins:17,losses:53,updatedAt:SEED_UPDATED_AT},
+  montyYears:{2025:{wins:17,losses:53,updatedAt:SEED_UPDATED_AT},2026:{wins:0,losses:0,updatedAt:SEED_UPDATED_AT}},
 };
 
 function hasSeed(state){return Boolean(state?.settings?.migrations?.[MIGRATION]);}
@@ -50,9 +50,9 @@ export async function ensureBundledHistory(){
     const localDc=Number(local?.tideCounters?.dailyChallenge?.current)||0;
     if(localDc<=118)merged.tideCounters.dailyChallenge=seeded.tideCounters.dailyChallenge;
     const localOverall=(Number(local?.tideCounters?.montyOverall?.wins)||0)+(Number(local?.tideCounters?.montyOverall?.losses)||0);
-    if(localOverall<=131)merged.tideCounters.montyOverall=seeded.tideCounters.montyOverall;
+    if(!local?.tideCounters?.montyOverall||localOverall===0)merged.tideCounters.montyOverall=seeded.tideCounters.montyOverall;
     const localYear=(Number(local?.tideCounters?.montyYears?.[2026]?.wins)||0)+(Number(local?.tideCounters?.montyYears?.[2026]?.losses)||0);
-    if(localYear<=131)merged.tideCounters.montyYears={...(merged.tideCounters.montyYears||{}),2026:seeded.tideCounters.montyYears[2026]};
+    if(!local?.tideCounters?.montyYears?.[2026]||localYear===0)merged.tideCounters.montyYears={...(merged.tideCounters.montyYears||{}),2026:seeded.tideCounters.montyYears[2026]};
     const localAug=local?.monthlyReviews?.['2026-08']?.versusTotals?.['monty-dc'];
     if((Number(localAug?.wins)||0)+(Number(localAug?.losses)||0)<=3){
       const aug=merged.monthlyReviews['2026-08']||{};

@@ -1,9 +1,10 @@
+import {montyYearRecord,reconcileMontyYears} from './engine-v3.js';
 const KEY='tide_state_v1';
 const BASE_DATE='2026-08-23';
 const START_DATE='2026-04-28';
 const INITIAL_STREAK=118;
 const INITIAL_MONTH='2026-08';
-const INITIAL_OVERALL={wins:28,losses:103};
+const INITIAL_OVERALL={wins:17,losses:53};
 const MIGRATION='geo-performance-v1';
 const root=document.querySelector('#view-root');
 
@@ -58,7 +59,7 @@ function ensureCounters(s){
     changed=true;
   }
   if(has&&!s.tideCounters.montyYears[2026]){
-    s.tideCounters.montyYears[2026]={...INITIAL_OVERALL,updatedAt:now()};
+    reconcileMontyYears(s);
     changed=true;
   }
   if(has&&!s.monthlyReviews?.[INITIAL_MONTH]?.versusTotals?.['monty-dc']){
@@ -88,7 +89,7 @@ function monthRecord(s,month=today().slice(0,7)){
   return cleanRecord(shape(s).monthlyReviews?.[month]?.versusTotals?.['monty-dc']);
 }
 function overallRecord(s){return cleanRecord(shape(s).tideCounters.montyOverall);}
-function saveAndReload(s){write(s);location.reload();}
+function saveAndReload(s){reconcileMontyYears(s);write(s);location.reload();}
 
 function plusOne(){
   const s=ensureCounters(read()),d=streak(s),date=today();
@@ -135,7 +136,7 @@ function setOverall(w,l){
 }
 function monty(result){
   const s=ensureCounters(read()),month=today().slice(0,7),year=Number(month.slice(0,4));
-  const m=monthRecord(s,month),a=overallRecord(s),y=cleanRecord(s.tideCounters.montyYears[year]);
+  const m=monthRecord(s,month),a=overallRecord(s),y=montyYearRecord(s,year);
   if(result==='win'){m.wins++;a.wins++;y.wins++;}else{m.losses++;a.losses++;y.losses++;}
   const old=s.monthlyReviews[month]||{};
   s.monthlyReviews[month]={...old,versusTotals:{...(old.versusTotals||{}),'monty-dc':{...m,ties:0}},updatedAt:now()};
