@@ -1,4 +1,4 @@
-import {displayTitle,gaming,keyTitle,maxDate,now,saveGaming,toast} from './gaming-data.js';
+import {displayTitle,gaming,keyTitle,maxDate,now,saveGaming,toast,today} from './gaming-data.js';
 import {permitsDatedGamePlay} from './game-release-rules.js';
 
 const PC_SOURCE_VERSION='pc-monthly-v14';
@@ -8,7 +8,7 @@ const MOTORFEST_PC_SOURCE_KEY='ubisoft:derived:motorfest:pc';
 const MOTORFEST_UNATTRIBUTED_SOURCE_KEY='ubisoft:derived:motorfest:unattributed';
 const MOTORFEST_SWITCH_LAUNCH='2026-10-08';
 const MOTORFEST_PENDING_GRACE_MS=24*60*60*1000;
-function localToday(){const d=new Date(),y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,'0'),day=String(d.getDate()).padStart(2,'0');return `${y}-${m}-${day}`;}
+function localToday(){return today();}
 
 function isUbisoft(x){return String(x?.platform||'').toLowerCase()==='ubisoft';}
 function isSteam(x){return String(x?.environment||'').toLowerCase()==='steam'||String(x?.platform||'').toLowerCase()==='steam';}
