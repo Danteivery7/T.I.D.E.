@@ -11,7 +11,9 @@ export const THEME_PRIORITY=['personal-override','holiday','birthday','vice-city
 const YEAR_RE=/^\d{4}-\d{2}-\d{2}$/;
 export function themeYear(date){
   const n=Number(String(date||'').slice(0,4));
-  return n===2024||n===2025||n===2026?n:2027<=n?2027:2026;
+  if(Object.hasOwn(ERA_THEMES,n))return n;
+  const years=Object.keys(ERA_THEMES).map(Number).filter(y=>y<=n).sort((a,b)=>b-a);
+  return years[0]??2026;
 }
 const holidays={
   "New Year's Day":'new-year',
