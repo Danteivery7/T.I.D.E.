@@ -14,13 +14,15 @@ test('historical year-by-year panels use the selected year without future-year l
  assert.deepEqual(comparisonYears(2027,2027),[2024,2025,2026,2027],'2027 appears automatically in 2027');
  assert.deepEqual(comparisonYears(2025,2027),[2024,2025],'historical 2025 views remain fixed in 2027');
  assert.deepEqual(comparisonYears(2023,2026),[]);
+ assert.deepEqual(comparisonYears(2030,2028),[2024,2025,2026,2027,2028]);
+ assert.deepEqual(comparisonYears(2031,2031),[2024,2025,2026,2027,2028,2029,2030,2031]);
 });
 
 test('Gaming Sessions uses the shared year limit when opening Yearly and Monthly or All Time',()=>{
  const gaming=read('gaming-view.js');
  assert.ok(gaming.includes('function diarySessionComparison(throughYear)'));
  assert.ok(gaming.includes('const years=comparisonYears(throughYear);'));
- assert.ok(gaming.includes("diarySessionComparison(mode==='all-time'?new Date().getFullYear():activeYear)"));
+ assert.ok(gaming.includes("diarySessionComparison(mode==='all-time'?Number(today().slice(0,4)):activeYear)"));
  assert.ok(!gaming.includes('2024,2025,2026,2027,...all.map'), 'future hard-coded cards removed');
  assert.ok(!gaming.includes(" · Upcoming"),'no projected future session cards');
  assert.ok(gaming.includes("mode==='month'?Number(month.slice(0,4)):year"),'selected annual context is retained');
@@ -38,7 +40,7 @@ test('sleep and steps year comparisons follow same historical-only year cutoff',
 });
 
 test('future saved favorite-day years are not listed before their year arrives',()=>{
- const now=new Date().getFullYear(),future=now+1;
+ const now=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric'}).format(new Date())),future=now+1;
  const state={favoriteDays:{'2024':{dates:[]},[String(future)]:{dates:[]}}};
  const years=yearsWithFavoriteDays(state,now);
  assert.ok(years.includes(2024));
