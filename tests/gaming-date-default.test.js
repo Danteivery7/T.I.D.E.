@@ -1,14 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {today} from '../gaming-data.js';
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 
 test('Gaming defaults to Monthly, not All Time, and uses a locally selected month',()=>{
  const view=read('gaming-view.js');
  assert.match(view,/let mode='month'/);
  assert.match(view,/month=localMonth\(\)/);
- assert.match(view,/now\.getMonth\(\)\+1/);
+ assert.match(view,/const localMonth=\(\)=>today\(\)\.slice\(0,7\)/);
  assert.doesNotMatch(view,/let mode='all-time'/);
+});
+
+test('Gaming dates roll over at Eastern midnight, including leap years',()=>{
+ assert.equal(today(new Date('2027-01-01T04:59:59Z')),'2026-12-31');
+ assert.equal(today(new Date('2027-01-01T05:00:00Z')),'2027-01-01');
+ assert.equal(today(new Date('2028-03-01T04:59:59Z')),'2028-02-29');
+ assert.equal(today(new Date('2028-03-01T05:00:00Z')),'2028-03-01');
+ assert.equal(today(new Date('2027-07-01T03:59:59Z')),'2027-06-30');
+ assert.equal(today(new Date('2027-07-01T04:00:00Z')),'2027-07-01');
 });
 
 test('Gaming navigation follows selected T.I.D.E. month instead of resetting to January or Yearly',()=>{
