@@ -44,7 +44,7 @@ export function pickerYears({min='',max='',mode='date'}={},activeYear=new Date()
   if(low>high)return [];
   return Array.from({length:high-low+1},(_,i)=>low+i);
 }
-const todayISO=()=>{const x=new Date();return isoDate(x.getFullYear(),x.getMonth()+1,x.getDate())};
+const todayISO=()=>{const p=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());const o=Object.fromEntries(p.filter(x=>x.type!=='literal').map(x=>[x.type,x.value]));return `${o.year}-${o.month}-${o.day}`;};
 const cleanLabel=value=>String(value||'').replace(/\s+/g,' ').trim().slice(0,90);
 const asLabel=(value,mode)=>{
   if(!inDateRange(value,{mode}))return mode==='month'?'Select month':'Select date';
@@ -132,7 +132,8 @@ export function installDatePicker(host=document){
     const title=cleanLabel(input.getAttribute('aria-label')||input.closest('label')?.textContent||'')||'Jump to date';
     const canClear=!input.required&&!['otd-date-picker','today-date-jump','cal-jump','health-month'].includes(input.id);
     const allYears=pickerYears(range,year);
-    const quick=[...new Set([2024,2025,2026,2027,year])].filter(y=>allYears.includes(y)).sort((a,b)=>a-b);
+    const actualYear=Number(today.slice(0,4));
+    const quick=[...new Set([actualYear-2,actualYear-1,actualYear,year])].filter(y=>allYears.includes(y)).sort((a,b)=>a-b);
     const quickYearButtons=quick.map(y=>'<button type="button" data-date-quick-year="'+y+'">'+y+'</button>').join('');
     dialog.innerHTML='<div class="tide-date-picker-frame">'+
       '<div class="tide-date-picker-head"><div><div class="tide-date-picker-eyebrow">✦ T.I.D.E. · DATE NAVIGATOR</div>'+
