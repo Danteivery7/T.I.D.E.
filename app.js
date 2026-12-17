@@ -443,7 +443,7 @@ function onThisDayView(){
   root.querySelectorAll('.tide-otd-stage [data-otd-date]').forEach(b=>b.onclick=()=>openDay(b.dataset.otdDate));
 }
 
-function monthOptions(current){const years=[...new Set([2024,2025,2026,Number(isoToday().slice(0,4)),...Object.keys(state.entries||{}).map(d=>Number(d.slice(0,4)))])].sort();return years.flatMap(y=>MONTHS.map((m,i)=>{const k=`${y}-${String(i+1).padStart(2,'0')}`;return `<option value="${k}" ${k===current?'selected':''}>${m} ${y}</option>`})).join('')}
+function monthOptions(current){const currentYear=yearOf(isoToday());const years=[...new Set([...Array.from({length:Math.max(0,currentYear-2023)},(_,i)=>2024+i),...Object.keys(state.entries||{}).map(d=>yearOf(d))])].filter(y=>Number.isInteger(y)&&y<=currentYear).sort((a,b)=>a-b);return years.flatMap(y=>MONTHS.map((m,i)=>{const k=`${y}-${String(i+1).padStart(2,'0')}`;return `<option value="${k}" ${k===current?'selected':''}>${m} ${y}</option>`})).join('')}
 function activeMonthTrackers(month){return LIFE_TRACKER_IDS.map(id=>trackerDefinition(state,id))}
 function monthPickDisplay(date,tone){
   const best=tone==="best",kind=best?"Best Day":"Worst Day",chosen=Boolean(date),dayNum=chosen?String(Number(date.slice(-2))):"–";
@@ -902,7 +902,7 @@ function musicExplorerRange(){
   const today=isoToday(),first="2020-11-01";
   if(musicPeriod==="all")return{start:first,end:today,label:"All Time",note:`November 1, 2020 – ${shortDate(today)}`};
   if(musicPeriod==="year"){
-    if(!Number.isInteger(musicYear)||musicYear<2020||musicYear>2027)return{error:"Choose a valid year."};
+    if(!Number.isInteger(musicYear)||musicYear<2020)return{error:"Choose a valid year."};
     if(musicYear>Number(today.slice(0,4)))return{error:`No music listening history exists for ${musicYear} yet.`,label:String(musicYear),note:'Future year · no listening records yet.'};
     const start=musicYear===2020?first:`${musicYear}-01-01`,end=String(musicYear)===today.slice(0,4)?today:`${musicYear}-12-31`;
     return{start,end,label:`${musicYear}`,note:musicYear===2020?"November 1 – December 31, 2020":`${shortDate(start)} – ${shortDate(end)}`};
@@ -1006,7 +1006,7 @@ function musicExplorerView(){
   const today=isoToday(),range=musicExplorerRange(),first="2020-11-01",currentYear=Number(today.slice(0,4));
   const opts=[["month","Monthly"],["year","Yearly"],["all","All Time"],["custom","Custom Range"]];
   const controls=musicPeriod==="month"?`<label class="music-explorer-picker"><span>Choose month</span><select id="music-explorer-month" class="select" aria-label="Choose month">${Array.from({length:(currentYear-2020)*12+Number(today.slice(5,7))-10},(_,i)=>{const d=new Date(2020,10+i,1),key=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;return `<option value="${key}" ${musicMonth===key?"selected":""}>${MONTHS[d.getMonth()]} ${d.getFullYear()}</option>`}).reverse().join("")}</select></label>`:
-    musicPeriod==="year"?`<label class="music-explorer-picker"><span>Choose year</span><select id="music-explorer-year" class="select" aria-label="Choose year">${Array.from({length:Math.max(currentYear,2027)-2019},(_,i)=>Math.max(currentYear,2027)-i).map(y=>`<option value="${y}" ${y===musicYear?"selected":""}>${y}${y===2020?" (Nov–Dec)":""}</option>`).join("")}</select></label>`:
+    musicPeriod==="year"?`<label class="music-explorer-picker"><span>Choose year</span><select id="music-explorer-year" class="select" aria-label="Choose year">${Array.from({length:currentYear-2019},(_,i)=>currentYear-i).map(y=>`<option value="${y}" ${y===musicYear?"selected":""}>${y}${y===2020?" (Nov–Dec)":""}</option>`).join("")}</select></label>`:
     musicPeriod==="custom"?`<div class="music-explorer-custom"><label class="music-explorer-picker"><span>From</span><input id="music-explorer-start" class="input" type="date" min="${first}" max="${today}" value="${esc(musicCustomStart)}"></label><label class="music-explorer-picker"><span>To (inclusive)</span><input id="music-explorer-end" class="input" type="date" min="${first}" max="${today}" value="${esc(musicCustomEnd)}"></label><button id="music-explorer-apply" type="button" class="button primary">Apply dates</button></div>`:
     `<div class="music-explorer-alltime"><b>Lifetime listening window</b><span>Nov 1, 2020 → today</span></div>`;
   const cached=!range.error?musicCached(range.start,range.end):null;
