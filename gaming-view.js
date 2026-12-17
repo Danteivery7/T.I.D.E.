@@ -1,4 +1,4 @@
-import {BASELINE_DATE,activityRange,aggregateAllTime,allTimeTotal,currentSources,esc,filterAllows,fmt,gaming,historicalActivityEvidence,hours,platformLabel,shortDate} from './gaming-data.js';
+import {BASELINE_DATE,activityRange,aggregateAllTime,allTimeTotal,currentSources,esc,filterAllows,fmt,gaming,historicalActivityEvidence,hours,platformLabel,shortDate,today} from './gaming-data.js';
 import {refreshGaming} from './gaming-live.js';
 import {setThemeForDate} from './theme-engine.js';
 import {loadLocal} from './storage.js';
@@ -7,7 +7,7 @@ import {comparisonYears} from './year-ranking-utils.js';
 
 const root=document.querySelector('#view-root');
 // Gaming follows the active T.I.D.E. month on entry; All Time remains an opt-in tab.
-const localMonth=()=>{const now=new Date();return `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;};
+const localMonth=()=>today().slice(0,7);
 let mode='month',filter='all',sort='playtime',month=localMonth(),year=Number(localMonth().slice(0,4)),search='';
 
 function bounds(){
@@ -88,9 +88,9 @@ export function renderGaming(){
   document.querySelector('#sidebar')?.classList.remove('open');document.querySelector('#sidebar-scrim')?.classList.remove('show');
   const hourLabel=mode==='all-time'?'Gaming Hours':d.full?`${d.label} Hours`:`${d.label} Known Hours`;
   root.innerHTML=`<div class="page-head"><div><div class="eyebrow">T.I.D.E.</div><h1>Gaming</h1><p>Combined playtime across live accounts plus your frozen legacy PS4 history.</p></div><div class="chip-row"><button class="button ${mode==='month'?'primary':'ghost'}" data-gmode="month">Monthly</button><button class="button ${mode==='year'?'primary':'ghost'}" data-gmode="year">Yearly</button><button class="button ${mode==='all-time'?'primary':'ghost'}" data-gmode="all-time">All Time</button></div></div>
-<section class="card" style="margin-bottom:18px"><div class="filter-row"><select id="g-platform" class="select"><option value="all">All Platforms</option><option value="pc">PC Only</option><option value="console">Console · PS5 + Xbox + Nintendo</option><option value="playstation">PlayStation</option><option value="ps5">PS5 Only</option><option value="ps4">PS4 Only</option><option value="xbox">Xbox Only</option><option value="nintendo">Nintendo Only</option><option value="unattributed">Unverified Only</option><option value="steam">Steam Only</option><option value="ubisoft">Ubisoft PC Only</option></select><select id="g-sort" class="select"><option value="playtime">Sort · Playtime</option><option value="recent">Sort · Last Played</option><option value="platforms">Sort · Platform Count</option><option value="az">Sort · A–Z</option></select>${mode==='month'?`<input id="g-month" type="month" class="input" value="${month}" style="max-width:180px">`:''}${mode==='year'?`<input id="g-year" type="number" min="2006" max="${new Date().getFullYear()}" class="input" value="${year}" style="max-width:120px">`:''}<input id="g-search" class="input" placeholder="Search games…" value="${esc(search)}" style="flex:1;min-width:170px"><button id="g-refresh" class="button primary">Refresh Accounts</button></div><div class="small muted" style="margin-top:10px">Exophase · danteivery &nbsp;|&nbsp; Steam · dante45673 &nbsp;|&nbsp; Motorfest Nintendo comes from Exophase when linked; Ubisoft-only hours that cannot yet be assigned are shown as Unverified, not PC.</div></section>
+<section class="card" style="margin-bottom:18px"><div class="filter-row"><select id="g-platform" class="select"><option value="all">All Platforms</option><option value="pc">PC Only</option><option value="console">Console · PS5 + Xbox + Nintendo</option><option value="playstation">PlayStation</option><option value="ps5">PS5 Only</option><option value="ps4">PS4 Only</option><option value="xbox">Xbox Only</option><option value="nintendo">Nintendo Only</option><option value="unattributed">Unverified Only</option><option value="steam">Steam Only</option><option value="ubisoft">Ubisoft PC Only</option></select><select id="g-sort" class="select"><option value="playtime">Sort · Playtime</option><option value="recent">Sort · Last Played</option><option value="platforms">Sort · Platform Count</option><option value="az">Sort · A–Z</option></select>${mode==='month'?`<input id="g-month" type="month" class="input" max="${localMonth()}" value="${month}" style="max-width:180px">`:''}${mode==='year'?`<input id="g-year" type="number" min="2006" max="${Number(today().slice(0,4))}" class="input" value="${year}" style="max-width:120px">`:''}<input id="g-search" class="input" placeholder="Search games…" value="${esc(search)}" style="flex:1;min-width:170px"><button id="g-refresh" class="button primary">Refresh Accounts</button></div><div class="small muted" style="margin-top:10px">Exophase · danteivery &nbsp;|&nbsp; Steam · dante45673 &nbsp;|&nbsp; Motorfest Nintendo comes from Exophase when linked; Ubisoft-only hours that cannot yet be assigned are shown as Unverified, not PC.</div></section>
 <div class="grid grid-4"><div class="card"><div class="stat-label">${esc(hourLabel)}</div><div class="big-stat">${esc(hours(d.total))}</div></div><div class="card"><div class="stat-label">Games Known Active</div><div class="big-stat">${fmt(gameCount)}</div></div><div class="card"><div class="stat-label">Most Played${d.full||mode==='all-time'?'':' · Known'}</div><div class="big-stat" style="font-size:21px">${esc(top?.title||'—')}</div><div class="small muted">${top?hours(top.minutes):''}</div></div><div class="card"><div class="stat-label">Platform Types</div><div class="big-stat">${platformTypes.size}</div></div></div>${notice(d)}
-${diarySessionComparison(mode==='all-time'?new Date().getFullYear():activeYear)}
+${diarySessionComparison(mode==='all-time'?Number(today().slice(0,4)):activeYear)}
 <div class="section-title">${mode==='all-time'?'MOST PLAYED GAMES':`MOST PLAYED · ${esc(d.label)}${d.full?'':' · KNOWN HOURS'}`}</div>${games.length?games.map((g,i)=>card(g,i,d)).join(''):'<section class="card"><div class="muted">No defensible hour total is available for this period yet.</div></section>'}${knownActiveBlock(known)}`;
 
   root.querySelector('#g-platform').value=filter;root.querySelector('#g-sort').value=sort;
@@ -99,8 +99,8 @@ ${diarySessionComparison(mode==='all-time'?new Date().getFullYear():activeYear)}
   root.querySelector('#g-sort').onchange=e=>{sort=e.target.value;renderGaming();};
   root.querySelector('#g-search').onchange=e=>{search=e.target.value;renderGaming();};
   root.querySelector('#g-refresh').onclick=()=>refreshGaming({manual:true,onDone:()=>{renderGaming();decorateGamingReviews();}});
-  const m=root.querySelector('#g-month');if(m)m.onchange=e=>{month=e.target.value;renderGaming();};
-  const y=root.querySelector('#g-year');if(y)y.onchange=e=>{year=Number(e.target.value);renderGaming();};
+  const m=root.querySelector('#g-month');if(m)m.onchange=e=>{const value=e.target.value;if(/^\d{4}-\d{2}$/.test(value)&&value<=localMonth())month=value;renderGaming();};
+  const y=root.querySelector('#g-year');if(y)y.onchange=e=>{const value=Number(e.target.value);if(Number.isInteger(value)&&value>=2006&&value<=Number(today().slice(0,4)))year=value;renderGaming();};
 }
 function mini(label,start,end,all=false){
   const d=all?{games:aggregateAllTime('all'),total:allTimeTotal('all'),coverageStart:BASELINE_DATE,recoveredMinutes:0,trackedMinutes:0}:activityRange(start,end,'all'),evidence=all?{lastPlayedGames:[],boundedGames:[],boundedTotal:0}:historicalActivityEvidence(start,end,'all');
