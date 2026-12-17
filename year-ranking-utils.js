@@ -3,7 +3,7 @@
 // Historical comparison panels display only elapsed years, never projected ones.
 // The chosen year caps historical views; the real current year caps future views.
 // Future-year ranking previews remain a separate, intentional feature.
-export function comparisonYears(throughYear,nowYear=new Date().getFullYear(),firstYear=2024){
+export function comparisonYears(throughYear,nowYear=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric'}).format(new Date())),firstYear=2024){
   const start=Number(firstYear);
   const requested=Number(throughYear),current=Number(nowYear);
   if(!Number.isInteger(start)||!Number.isInteger(requested)||!Number.isInteger(current))return [];
