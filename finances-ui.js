@@ -61,10 +61,10 @@ export function financeTodayMarkup(state,date){
  <div><span>Imported cash</span><b>${moneyLabel(snap.value)}</b></div><div><span>Money received this month</span><b>${p.knownSource?moneyText(p.received):'—'}</b></div><div><span>Next known charge</span><b>${forecast.nextCharge?moneyText(forecast.nextCharge.amount):'—'}</b><small>${dateText(forecast.nextCharge?.date)}</small></div><div><span>Runway (conditional)</span><b>${forecast.firstNegativeDate?dateText(forecast.firstNegativeDate):'—'}</b><small>Not bank verified</small></div></div><p class="insight-disclaimer">Source snapshots may be stale. No live bank connection is configured.</p></section>`;
 }
 
-export function financeHubMarkup(state,{tab='overview',group='all',year=2026,search='',whatIf=0}={}){
- const f=ensureFinances(state),has=Object.keys(f.transactions).length>0,period=financePeriod(state,{year},group),snap=financeBalanceSnapshot(state,group),today=new Date().toLocaleDateString('en-CA'),forecast=upcomingFinance(state,{group,start:today,days:180,purchase:Number(whatIf)||0});
+export function financeHubMarkup(state,{tab='overview',group='all',year=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric'}).format(new Date())),search='',whatIf=0}={}){
+ const f=ensureFinances(state),has=Object.keys(f.transactions).length>0,period=financePeriod(state,{year},group),snap=financeBalanceSnapshot(state,group),today=new Date().toLocaleDateString('en-CA',{timeZone:'America/New_York'}),forecast=upcomingFinance(state,{group,start:today,days:180,purchase:Number(whatIf)||0});
  const tabs=[['overview','Overview'],['history','Cash History'],['runway','Runway & Bills'],['transactions','Transactions'],['records','Personal Bests']];
- const yList=[2024,2025,2026,2027,Number(today.slice(0,4))].filter((y,i,all)=>all.indexOf(y)===i).sort();
+ const yList=Array.from({length:Math.max(0,Number(today.slice(0,4))-2023)},(_,i)=>2024+i);
  let body='';
  if(!has)body=`<div class="insight-empty-hub"><div>◈</div><h2>Build your private financial timeline.</h2><p>Your Health and Finances records are prepared. Select the combined private setup file and T.I.D.E. will load both histories, including the account timeline and future bill projections. This is a data snapshot, not a live bank connection.</p><button type="button" class="button primary" data-tide-private-activate>Activate Health + Finances</button></div>`;
  else if(tab==='overview'){
