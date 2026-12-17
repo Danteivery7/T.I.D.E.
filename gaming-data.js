@@ -11,7 +11,7 @@ import {isGtaViGame,permitsDatedGamePlay,GTA_VI_FIRST_PLAY_DATE} from './game-re
 const aliases={'grand theft auto 5':'Grand Theft Auto V','gta 5':'Grand Theft Auto V','gta v':'Grand Theft Auto V','grand theft auto v':'Grand Theft Auto V','fall guys ultimate knockout':'Fall Guys','fall guys':'Fall Guys','the crew 2':'The Crew 2','the crew motorfest':'The Crew Motorfest','rdr2':'Red Dead Redemption 2','rdr 2':'Red Dead Redemption 2','red dead 2':'Red Dead Redemption 2','red dead redemption ii':'Red Dead Redemption 2','red dead redemption 2':'Red Dead Redemption 2'};
 
 export const now=()=>new Date().toISOString();
-export const today=()=>new Date().toISOString().slice(0,10);
+export const today=(date=new Date())=>{const p=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date);const o=Object.fromEntries(p.filter(x=>x.type!=='literal').map(x=>[x.type,x.value]));return `${o.year}-${o.month}-${o.day}`;};
 export const esc=s=>String(s??'').replace(/[&<>'\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','\"':'&quot;'}[c]));
 export const fmt=n=>new Intl.NumberFormat('en-US').format(Math.round(Number(n)||0));
 export const hours=min=>{const n=Math.max(0,Number(min)||0),h=Math.floor(n/60),m=Math.round(n%60);return m?`${fmt(h)}h ${m}m`:`${fmt(h)}h`;};
