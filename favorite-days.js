@@ -16,8 +16,9 @@ export function saveFavoriteDays(state,year,dates){
   state.favoriteDays[String(y)]={dates:cleaned,updatedAt:new Date().toISOString()};
   return cleaned;
 }
-export function yearsWithFavoriteDays(state,through=new Date().getFullYear()){
-  const max=Math.min(Math.max(2024,Number(through)||2024),new Date().getFullYear(),2100);
+const currentYear=()=>Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric'}).format(new Date()));
+export function yearsWithFavoriteDays(state,through=currentYear()){
+  const max=Math.min(Math.max(2024,Number(through)||2024),currentYear(),2100);
   // Future favorite years may be stored, but must not appear in historical comparisons yet.
   const years=new Set(Object.keys(state?.favoriteDays||{}).map(Number).filter(y=>Number.isInteger(y)&&y>=2024&&y<=max));
   for(let year=2024;year<=max;year++)years.add(year);
