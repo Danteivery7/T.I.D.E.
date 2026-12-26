@@ -70,16 +70,21 @@ async function resolveExophaseId(env){
   if(!m)throw new Error('player id was not exposed by the profile page');return m[1];
 }
 async function exophase(env){
+  // Refresh must bypass any intermediary cache; source freshness is still controlled by Exophase.
   try{
-    const playerId=await resolveExophaseId(env),games=[],pageSizes=[];
+    const playerId=await resolveExophaseId(env),games=[],pageSizes=[],seen=new Set();
     for(let page=1;page<=200;page++){
-      const u=`https://api.exophase.com/public/player/${encodeURIComponent(playerId)}/games?page=${page}&environment=&sort=1&showHidden=0&me=0&query=`,r=await fetch(u,{headers:{'user-agent':UA,'accept':'application/json','x-requested-with':'XMLHttpRequest','referer':'https://www.exophase.com/'}});
+      const u=`https://api.exophase.com/public/player/${encodeURIComponent(playerId)}/games?page=${page}&environment=&sort=1&showHidden=0&me=0&query=&_=${Date.now()}`,r=await fetch(u,{cache:'no-store',headers:{'user-agent':UA,'accept':'application/json','x-requested-with':'XMLHttpRequest','referer':'https://www.exophase.com/','cache-control':'no-cache, no-store','pragma':'no-cache'}});
       if(!r.ok)throw new Error(`games feed returned ${r.status} on page ${page}`);
-      const body=await r.json();if(!body?.success){if(page===1)throw new Error('games feed returned success=false');break;}
-      const rows=Array.isArray(body.games)?body.games:[];pageSizes.push(rows.length);if(!rows.length)break;
-      for(let i=0;i<rows.length;i++){const item=normalizeExophaseGame(rows[i],games.length+i);if(item)games.push(item);}
-      if(rows.length<50)break;
+      const body=await r.json();if(!body?.success||!Array.isArray(body.games))throw new Error(`Invalid Exophase games response on page ${page}`);
+      const rows=body.games;pageSizes.push(rows.length);if(!rows.length)break;
+      let added=0;
+      for(let i=0;i<rows.length;i++){const item=normalizeExophaseGame(rows[i],games.length+i);if(item&&!seen.has(item.sourceKey)){seen.add(item.sourceKey);games.push(item);added++;}}
+      if(!added)throw new Error(`Exophase repeated a page (${page})`);
+      // The observed page size is not a reliable end-of-list marker.
+      if(page===200)throw new Error('Exophase pagination exceeded safety limit');
     }
+    if(!games.length)throw new Error('Exophase returned no games; existing snapshots retained');
     const crewCandidates=games.filter(x=>/the crew 2|motorfest/i.test(x.title)).map(x=>({title:x.title,minutes:x.minutes,sourceKey:x.sourceKey,masterPlayerId:x.masterPlayerId,masterId:x.masterId,environment:x.environment,platform:x.platform,platformTokens:x.platformTokens,canonicalUrl:x.canonicalUrl}));
     const ubisoftCandidates=crewCandidates.filter(x=>x.platform==='ubisoft');
     return{ok:true,playerId,games,pagesRead:pageSizes.filter(n=>n>0).length,pageSizes,crewCandidates,ubisoftCandidates};
