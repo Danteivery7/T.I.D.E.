@@ -1383,7 +1383,7 @@ function settingsView(){const defs=allTrackerDefinitions(state);root.innerHTML=`
       if(file.size>30*1024*1024)throw new Error('Finance JSON is too large (max 30 MB).');
       const payload=JSON.parse(await file.text());
       const count=importFinances(state,payload);
-      persist();toast(`Imported ${fmt(count)} posted financial records.`);render();
+      persist();toast(`Imported ${fmt(count)} posted financial records${Array.isArray(payload.creditScores)?` · ${fmt(payload.creditScores.length)} credit score observations supplied`:''}.`);render();
       if(cloud.authenticated){
         try{const result=await cloudPush(state,cloud.etag);cloud.etag=result.etag||cloud.etag;toast('Private finances synchronized through your authenticated T.I.D.E. cloud.');}
         catch(err){toast('Finance data saved locally. Cloud sync was unsuccessful: '+err.message,'bad')}
