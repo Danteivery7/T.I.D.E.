@@ -1,7 +1,9 @@
 import {displayTitle,gaming,keyTitle,maxDate,now,saveGaming,toast,today} from './gaming-data.js';
 import {permitsDatedGamePlay} from './game-release-rules.js';
 
-const PC_SOURCE_VERSION='pc-monthly-v14';
+const PC_SOURCE_VERSION='pc-monthly-v15';
+const REFRESH_INTERVAL_MS=15*60*1000;
+let inFlight=null,lastAttemptAt=0;
 const RECOVERY_VERSION='baseline-month-recovery-v2';
 const UBISOFT_CORRECTION_VERSION='motorfest-total-minus-console-v3';
 const MOTORFEST_PC_SOURCE_KEY='ubisoft:derived:motorfest:pc';
@@ -193,6 +195,19 @@ function process(data){
   for(const x of exoSteam){if(mf?.source&&isMotorfest(x))continue;const k=keyTitle(x.title);if(!steamAdded.has(k)&&(Number(x.minutes)||0)>0){next.push(steamFallbackSource(x));steamAdded.add(k);}}
   if(!data.steam?.ok&&!exoSteam.length)next.push(...(g.latestSources||[]).filter(x=>x.sourceFamily==='steam'));
 
+  // A partial response must not erase a previously observed platform total.
+  // Direct cumulative counters never move backwards on an ordinary refresh.
+  const direct=x=>x.sourceFamily==='exophase'&&x.platform!=='ubisoft'||x.sourceFamily==='steam';
+  const keys=new Set(next.map(x=>x.sourceKey));
+  for(const old of previous.values())if(direct(old)&&!keys.has(old.sourceKey)){
+    // Steam can change from a fallback key to its official app ID; avoid duplicating that game.
+    if(next.some(x=>x.sourceFamily===old.sourceFamily&&x.platform===old.platform&&keyTitle(x.title)===keyTitle(old.title)&&((old.sourceFamily==='steam')||(old.masterId&&x.masterId===old.masterId&&x.masterPlayerId===old.masterPlayerId))))continue;
+    next.push(old);keys.add(old.sourceKey);
+  }
+  for(let i=0;i<next.length;i++){
+    const cur=next[i],old=previous.get(cur.sourceKey);if(!direct(cur)||!old)continue;
+    if(Number(cur.minutes)<Number(old.minutes))next[i]={...cur,minutes:old.minutes,lastPlayed:maxDate(cur.lastPlayed,old.lastPlayed),firstPlayed:old.firstPlayed||cur.firstPlayed};
+  }
   const first=!g.baselineDate,date=localToday(),deltaGames={};
   if(!first){
     for(const cur of next){
@@ -224,13 +239,13 @@ function process(data){
   // Playtime increases still feed dated hours and records. They must not
   // generate gaming sessions; a diary entry provides the start evidence.
   // Old snapshot events remain readable for compatibility, but no longer count.
-  g.latestSources=next;g.lastRefreshAt=data.capturedAt||now();g.lastRefreshLocalDate=date;g.liveSourceVersion=PC_SOURCE_VERSION;g.liveStatus={exophase:data.exophase||{},steam:data.steam||{},ubisoftMotorfest:data.ubisoftMotorfest||{}};saveGaming(g);
+  g.latestSources=next;g.lastRefreshAt=data.capturedAt||now();if(data.exophase?.ok)g.lastExophaseSuccessAt=data.capturedAt||now();if(data.exophase?.ok&&data.steam?.ok&&data.ubisoftMotorfest?.ok)g.lastRefreshLocalDate=date;g.liveSourceVersion=PC_SOURCE_VERSION;g.liveStatus={exophase:data.exophase||{},steam:data.steam||{},ubisoftMotorfest:data.ubisoftMotorfest||{}};saveGaming(g);
   return{first,ubiIdentity,keptUbisoft,motorfest:mf,added:Object.values(deltaGames).reduce((n,x)=>n+Object.values(x.platformMinutes).reduce((a,b)=>a+b,0),0)};
 }
-export async function refreshGaming({manual=false,onDone=null}={}){
+async function runRefresh({manual=false,onDone=null}={}){
   try{
     if(manual)toast('Refreshing gaming accounts…');
-    const r=await fetch('/api/gaming/live',{credentials:'same-origin',cache:'no-store'}),data=await r.json();if(!r.ok)throw new Error(data.error||`Gaming refresh failed (${r.status})`);
+    const r=await fetch(`/api/gaming/live?_=${Date.now()}`,{credentials:'same-origin',cache:'no-store'}),data=await r.json();if(!r.ok)throw new Error(data.error||`Gaming refresh failed (${r.status})`);
     const result=process(data),errors=[data.exophase?.ok?'':`Exophase: ${data.exophase?.error||'unavailable'}`,data.steam?.ok?'':`Steam: ${data.steam?.error||'unavailable'}`,data.ubisoftMotorfest?.ok?'':`Ubisoft Motorfest: ${data.ubisoftMotorfest?.error||'unavailable'}`].filter(Boolean),crew2=result.keptUbisoft.find(isCrew2),crew2Minutes=Number(crew2?.minutes)||0;
     if(data.exophase?.ok&&!result.ubiIdentity)errors.push('Ubisoft PC identity unavailable');
     if(data.exophase?.ok&&result.ubiIdentity&&crew2Minutes<=0)errors.push('Ubisoft PC Crew 2 returned no playtime');
@@ -239,4 +254,14 @@ export async function refreshGaming({manual=false,onDone=null}={}){
     onDone?.(data,result);return data;
   }catch(e){if(manual)toast(e.message,'bad');return null;}
 }
-export function autoRefreshGaming(){const g=gaming();if(g.liveSourceVersion!==PC_SOURCE_VERSION||g.monthRecoveryVersion!==RECOVERY_VERSION||g.ubisoftCorrectionVersion!==UBISOFT_CORRECTION_VERSION||g.lastRefreshLocalDate!==localToday())refreshGaming({manual:false});}
+export function refreshGaming(options={}){
+  if(inFlight)return inFlight;
+  lastAttemptAt=Date.now();
+  inFlight=runRefresh(options).finally(()=>{inFlight=null;});
+  return inFlight;
+}
+export function autoRefreshGaming(){
+  const g=gaming(),last=Date.parse(g.lastRefreshAt||'')||0,exo=Date.parse(g.lastExophaseSuccessAt||'')||0;
+  if(inFlight||Date.now()-lastAttemptAt<REFRESH_INTERVAL_MS)return;
+  if(g.liveSourceVersion!==PC_SOURCE_VERSION||g.lastRefreshLocalDate!==localToday()||Date.now()-last>=REFRESH_INTERVAL_MS||Date.now()-exo>=REFRESH_INTERVAL_MS)refreshGaming({manual:false});
+}
