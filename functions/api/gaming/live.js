@@ -62,26 +62,39 @@ function normalizeExophaseGame(g,index=0){
   const environment=environmentFor(g),masterId=g?.master_id||g?.id||g?.meta?.master_id||null,masterPlayerId=g?.master_playerid||g?.master_player_id||g?.player_id||null,canonicalUrl=String(g?.meta?.canonical_url||g?.canonical_url||''),endpointAwards=String(g?.meta?.endpoint_awards||g?.endpoint_awards||'');
   return{sourceKey:`exophase:${environment||'unknown'}:${masterPlayerId||'player'}:${masterId||index}`,title,minutes:playMinutes(g),firstPlayed:dateFromUnix(g?.firstplayed),lastPlayed:dateFromUnix(g?.lastplayed_utc||g?.lastplayed),platform:platformFor(g,environment),environment,image:g?.resource_standard||g?.resource_tile||g?.meta?.image||'',canonicalUrl,endpointAwards,masterId,masterPlayerId,platformTokens:platformTokens(g),source:'exophase-api'};
 }
-async function resolveExophaseId(env){
-  if(env?.EXOPHASE_PLAYER_ID)return String(env.EXOPHASE_PLAYER_ID);
+function validExophaseId(value){const id=String(value??'').trim();return /^\d{1,20}$/.test(id)&&!/^0+$/.test(id)?id:'';}
+export async function resolveExophaseId(env,knownId=''){
+  // A successful earlier refresh persists the public API player ID in gaming state.
+  // Never scrape the public HTML profile again when that ID is already available.
+  const configured=validExophaseId(env?.EXOPHASE_PLAYER_ID);
+  if(configured)return configured;
+  try{
+    if(env?.TIDE_DB){
+      const row=await env.TIDE_DB.prepare('SELECT json FROM tide_gaming_state WHERE id=?1').bind(1).first();
+      const saved=row?.json?JSON.parse(row.json):null;
+      const id=validExophaseId(saved?.exophasePlayerId)||validExophaseId(saved?.liveStatus?.exophase?.playerId);
+      if(id)return id;
+    }
+  }catch{/* Existing local snapshot or profile discovery can still recover the ID. */}
+  const local=validExophaseId(knownId);if(local)return local;
   const r=await fetch(`https://www.exophase.com/user/${EXOPHASE_USER}/`,{headers:{'user-agent':UA,'accept':'text/html,application/xhtml+xml','accept-language':'en-US,en;q=0.9','cache-control':'no-cache'}}),text=await r.text();
-  if(!r.ok)throw new Error(`profile lookup returned ${r.status}`);
-  const m=text.match(/playerProfileId\s*[=:]\s*['\"]?([0-9]+)/i)||text.match(/\"playerProfileId\"\s*:\s*\"?([0-9]+)/i)||text.match(/public\/player\/([0-9]+)/i);
-  if(!m)throw new Error('player id was not exposed by the profile page');return m[1];
+  if(!r.ok)throw new Error(`profile lookup returned ${r.status}; no saved Exophase player ID available`);
+  const m=text.match(/playerProfileId\s*[=:]\s*['"]?([0-9]+)/i)||text.match(/"playerProfileId"\s*:\s*"?([0-9]+)/i)||text.match(/public\/player\/([0-9]+)/i);
+  const id=validExophaseId(m?.[1]);if(!id)throw new Error('player id was not exposed by the profile page');return id;
 }
-async function exophase(env){
+async function exophase(env,knownId){
   // Refresh must bypass any intermediary cache; source freshness is still controlled by Exophase.
   try{
-    const playerId=await resolveExophaseId(env),games=[],pageSizes=[],seen=new Set();
+    const playerId=await resolveExophaseId(env,knownId),games=[],pageSizes=[],seen=new Set();
     for(let page=1;page<=200;page++){
-      const u=`https://api.exophase.com/public/player/${encodeURIComponent(playerId)}/games?page=${page}&environment=&sort=1&showHidden=0&me=0&query=&_=${Date.now()}`,r=await fetch(u,{cache:'no-store',headers:{'user-agent':UA,'accept':'application/json','x-requested-with':'XMLHttpRequest','referer':'https://www.exophase.com/','cache-control':'no-cache, no-store','pragma':'no-cache'}});
+      const u=`https://api.exophase.com/public/player/${encodeURIComponent(playerId)}/games?page=${page}&environment=&sort=1&showHidden=0&me=0&query=`,r=await fetch(u,{headers:{'user-agent':UA,'accept':'application/json, text/plain, */*','x-requested-with':'XMLHttpRequest','referer':'https://www.exophase.com/','cache-control':'no-cache'}});
       if(!r.ok)throw new Error(`games feed returned ${r.status} on page ${page}`);
       const body=await r.json();if(!body?.success||!Array.isArray(body.games))throw new Error(`Invalid Exophase games response on page ${page}`);
       const rows=body.games;pageSizes.push(rows.length);if(!rows.length)break;
       let added=0;
       for(let i=0;i<rows.length;i++){const item=normalizeExophaseGame(rows[i],games.length+i);if(item&&!seen.has(item.sourceKey)){seen.add(item.sourceKey);games.push(item);added++;}}
       if(!added)throw new Error(`Exophase repeated a page (${page})`);
-      // The observed page size is not a reliable end-of-list marker.
+      if(rows.length<50)break;
       if(page===200)throw new Error('Exophase pagination exceeded safety limit');
     }
     if(!games.length)throw new Error('Exophase returned no games; existing snapshots retained');
@@ -175,6 +188,7 @@ function mergeExophaseSteam(stm,exo){
 }
 export async function onRequestGet({env,request}){
   if(!(await isAuthenticated(env,request)))return json({error:'Connect T.I.D.E. Cloud Sync first.'},401);
-  const [exo,rawSteam,ubisoftMf]=await Promise.all([exophase(env),steam(env),ubisoftMotorfest(env)]),stm=mergeExophaseSteam(rawSteam,exo);
+  const knownId=new URL(request.url).searchParams.get('exophasePlayerId');
+  const [exo,rawSteam,ubisoftMf]=await Promise.all([exophase(env,knownId),steam(env),ubisoftMotorfest(env)]),stm=mergeExophaseSteam(rawSteam,exo);
   return json({capturedAt:new Date().toISOString(),exophase:exo,steam:stm,ubisoftMotorfest:ubisoftMf,ruleNotes:{legacyPs4:'Frozen PS4 history remains separate from live platform sources.',ubisoft:'The Crew 2 uses Exophase device metadata so Xbox and PlayStation stay console sources. Motorfest uses Ubisoft total Playtime with separate PS5, Xbox, and Nintendo Exophase readings. Any unexplained growth after Switch 2 launch stays Unverified rather than being assigned to PC; Amazon Luna is intentionally not subtracted.',steam:'Steam Web API is used when configured; current Steam community data and Exophase Steam are automatic fallbacks.',history:'Sources expose cumulative playtime and first/last played dates. T.I.D.E. creates its own monthly history from snapshots and never fabricates unavailable historical hours.'}});
 }
