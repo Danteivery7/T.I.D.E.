@@ -7,4 +7,8 @@ wireGamingView();
 await pullGaming();
 decorateGamingReviews();
 autoRefreshGaming();
+// Keep the dashboard current while open and retry failed source reads.
+setInterval(()=>{if(document.visibilityState==='visible')autoRefreshGaming();},60_000);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')autoRefreshGaming();});
+window.addEventListener('online',()=>autoRefreshGaming());
 window.__tideGaming={get state(){return gaming();}};
