@@ -1,7 +1,7 @@
 import {displayTitle,gaming,keyTitle,maxDate,now,saveGaming,toast,today} from './gaming-data.js';
 import {permitsDatedGamePlay} from './game-release-rules.js';
 
-const PC_SOURCE_VERSION='pc-monthly-v15';
+const PC_SOURCE_VERSION='pc-monthly-v16';
 const REFRESH_INTERVAL_MS=15*60*1000;
 let inFlight=null,lastAttemptAt=0;
 const RECOVERY_VERSION='baseline-month-recovery-v2';
@@ -245,7 +245,9 @@ function process(data){
 async function runRefresh({manual=false,onDone=null}={}){
   try{
     if(manual)toast('Refreshing gaming accounts…');
-    const r=await fetch(`/api/gaming/live?_=${Date.now()}`,{credentials:'same-origin',cache:'no-store'}),data=await r.json();if(!r.ok)throw new Error(data.error||`Gaming refresh failed (${r.status})`);
+    const g=gaming(),knownId=String(g.exophasePlayerId||g.liveStatus?.exophase?.playerId||''),params=new URLSearchParams({_ : String(Date.now())});
+    if(/^\d{1,20}$/.test(knownId))params.set('exophasePlayerId',knownId);
+    const r=await fetch(`/api/gaming/live?${params}`,{credentials:'same-origin',cache:'no-store'}),data=await r.json();if(!r.ok)throw new Error(data.error||`Gaming refresh failed (${r.status})`);
     const result=process(data),errors=[data.exophase?.ok?'':`Exophase: ${data.exophase?.error||'unavailable'}`,data.steam?.ok?'':`Steam: ${data.steam?.error||'unavailable'}`,data.ubisoftMotorfest?.ok?'':`Ubisoft Motorfest: ${data.ubisoftMotorfest?.error||'unavailable'}`].filter(Boolean),crew2=result.keptUbisoft.find(isCrew2),crew2Minutes=Number(crew2?.minutes)||0;
     if(data.exophase?.ok&&!result.ubiIdentity)errors.push('Ubisoft PC identity unavailable');
     if(data.exophase?.ok&&result.ubiIdentity&&crew2Minutes<=0)errors.push('Ubisoft PC Crew 2 returned no playtime');
