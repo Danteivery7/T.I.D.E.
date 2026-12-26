@@ -9,7 +9,7 @@ export const CASH_GROUPS=['personal','business','all'];
 export const FINANCE_COLOR_NEUTRAL_PCT=5;
 export function moneyText(n){return Number.isFinite(n)?new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n):'—'}
 export const moneyChangeTone=pct=>pct==null?'unknown':pct>FINANCE_COLOR_NEUTRAL_PCT?'up':pct< -FINANCE_COLOR_NEUTRAL_PCT?'down':'flat';
-export function ensureFinances(state){if(!state.finances||typeof state.finances!=='object')state.finances={};const f=state.finances;f.accounts||={};f.transactions||={};f.recurring||={};f.manualEvents||={};return f;}
+export function ensureFinances(state){if(!state.finances||typeof state.finances!=='object')state.finances={};const f=state.finances;f.accounts||={};f.transactions||={};f.recurring||={};f.manualEvents||={};f.creditScores||={};return f;}
 export function normalizeFinanceTransaction(raw){
  if(!raw||!validDay(raw.date)||!Number.isFinite(Number(raw.amount)))return null;
  const value=Number(raw.amount);if(Math.abs(value)>1e9)return null;
@@ -20,10 +20,34 @@ export function normalizeFinanceTransaction(raw){
  amount:money(value),category:String(raw.category||'other').slice(0,60),detail:String(raw.detail||'').slice(0,100),
  confidence:String(raw.confidence||'unknown').slice(0,30),updatedAt:String(raw.updatedAt||'').slice(0,35),source:'imported-posted'};
 }
+// Credit scores are dated observations of the same bureau/model, never estimated.
+export function importCreditScores(state,rows,updatedAt=new Date().toISOString()){
+ const f=ensureFinances(state);let accepted=0;
+ for(const row of Array.isArray(rows)?rows:[]){
+  if(!row||!validDay(row.date)||!Number.isInteger(row.score)||row.score<300||row.score>850||row.bureau!=='Experian'||row.model!=='VantageScore 3.0')continue;
+  const id='experian-vantagescore3:'+row.date;
+  const reportDate=validDay(row.reportDate)?row.reportDate:row.date;
+  const prior=f.creditScores[id];
+  if(prior?.reportDate>reportDate)continue;
+  f.creditScores[id]={id,date:row.date,score:row.score,bureau:row.bureau,model:row.model,reportDate,updatedAt};accepted++;
+ }
+ return accepted;
+}
+export function creditScoreSummary(state,scope={}){
+ const all=Object.values(ensureFinances(state).creditScores).filter(r=>r&&validDay(r.date)&&Number.isInteger(r.score)&&r.score>=300&&r.score<=850&&r.bureau==='Experian'&&r.model==='VantageScore 3.0').sort((a,b)=>a.date.localeCompare(b.date));
+ const rows=all.filter(r=>(!scope.year||r.date.startsWith(String(scope.year)+'-'))&&(!scope.month||r.date.startsWith(scope.month+'-')));
+ const peak=rows.reduce((best,r)=>!best||r.score>best.score?r:best,null);
+ const low=rows.reduce((best,r)=>!best||r.score<best.score?r:best,null);
+ return {rows,latest:all.at(-1)||null,periodLatest:rows.at(-1)||null,peak,low,average:rows.length?Math.round(rows.reduce((n,r)=>n+r.score,0)/rows.length*10)/10:null,change:rows.length>1?rows.at(-1).score-rows[0].score:null,count:rows.length};
+}
 export function importFinances(state,payload){
  if(payload?.format!=='tide-finance-private-v1'||!Array.isArray(payload.transactions)||!Array.isArray(payload.accounts))throw new Error('Choose a T.I.D.E. private finance export (.json).');
  if(payload.transactions.length>100000||payload.accounts.length>30||JSON.stringify(payload).length>30_000_000)throw new Error('Finance export exceeds the supported import size.');
  const f=ensureFinances(state),time=new Date().toISOString();let accepted=0;
+ if(payload.creditScores!==undefined&&(!Array.isArray(payload.creditScores)||payload.creditScores.length>10000))throw new Error('Invalid credit history.');
+ importCreditScores(state,payload.creditScores,time);
+ // A credit-only update must not reset bank source, coverage, or balance snapshots.
+ if(!payload.accounts.length&&!payload.transactions.length&&!(payload.recurring||[]).length&&Array.isArray(payload.creditScores)){f.updatedAt=time;return 0;}
  for(const account of payload.accounts){
   const id=String(account.id||'').slice(0,72);if(!id)continue;
   const current=Number(account.balance);
