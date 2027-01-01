@@ -52,7 +52,7 @@ export function importFinances(state,payload){
   const id=String(account.id||'').slice(0,72);if(!id)continue;
   const current=Number(account.balance);
   f.accounts[id]={...f.accounts[id],id,name:String(account.name||id).slice(0,80),group:account.group==='business'?'business':'personal',kind:String(account.kind||'checking').slice(0,40),
-   balance:Number.isFinite(current)?money(current):null,available:Number.isFinite(Number(account.available))?money(account.available):null,
+   balance:account.balance!=null&&account.balance!==''&&Number.isFinite(current)?money(current):null,available:account.available!=null&&account.available!==''&&Number.isFinite(Number(account.available))?money(account.available):null,
    balanceStatus:account.balanceStatus||'date_unknown',balanceDate:validDay(account.balanceDate)?account.balanceDate:null,
    capturedAt:String(account.snapshotCapturedAt||payload.capturedAt||time.slice(0,10)).slice(0,35),updatedAt:time};
  }
