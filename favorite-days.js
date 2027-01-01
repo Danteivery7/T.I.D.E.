@@ -14,7 +14,10 @@ export function saveFavoriteDays(state,year,dates,tone='best'){
   if(cleaned.some(d=>!DAY.test(d)||!d.startsWith(String(y)+'-')||new Date(d+'T12:00:00Z').toISOString().slice(0,10)!==d))throw new Error('All chosen days must be valid dates in the same year.');
   if(new Set(cleaned).size!==cleaned.length)throw new Error('You cannot rank the same day twice.');
   state.favoriteDays||={};
-  state.favoriteDays[String(y)]={...(state.favoriteDays[String(y)]||{}),[tone==='worst'?'worstDates':'dates']:cleaned,updatedAt:new Date().toISOString()};
+  const updatedAt=new Date().toISOString();
+  state.favoriteDays[String(y)]={...(state.favoriteDays[String(y)]||{}),[tone==='worst'?'worstDates':'dates']:cleaned,updatedAt};
+  state.yearlyReviews||={};
+  state.yearlyReviews[String(y)]={...(state.yearlyReviews[String(y)]||{}),[tone==='worst'?'worstDay':'bestDay']:cleaned[0]||'',updatedAt};
   return cleaned;
 }
 const currentYear=()=>Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric'}).format(new Date()));
@@ -44,4 +47,18 @@ export function pickCalendarCells(month){
  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))return [];
  const y=Number(month.slice(0,4)),m=Number(month.slice(5)),start=new Date(Date.UTC(y,m-1,1)).getUTCDay(),days=new Date(Date.UTC(y,m,0)).getUTCDate();
  return [...Array(start).fill(null),...Array.from({length:days},(_,i)=>month+'-'+String(i+1).padStart(2,'0'))];
+}
+
+ // The first ranked date wins over a legacy separately saved award.
+export function yearlyDayChoice(state,year,tone='best'){
+ const ranked=favoriteDays(state,year,tone)[0];
+ if(ranked)return ranked;
+ const stored=state?.yearlyReviews?.[String(year)]?.[tone==='worst'?'worstDay':'bestDay'];
+ return validPickDate(stored)&&stored.startsWith(String(year)+'-')?stored:'';
+}
+export function setYearlyDayChoice(state,year,date,tone='best'){
+ if(date===yearlyDayChoice(state,year,tone))return;
+ if(!date){saveFavoriteDays(state,year,[],tone);return;}
+ const next=[date,...favoriteDays(state,year,tone).filter(d=>d!==date)].slice(0,FAVORITE_DAY_LIMIT);
+ saveFavoriteDays(state,year,next,tone);
 }
