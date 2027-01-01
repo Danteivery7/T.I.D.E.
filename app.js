@@ -15,7 +15,7 @@ import { LIFE_TRACKER_IDS, ARCHIVED_GTA_IDS, AUTO_TRACKER_IDS, topTrackerMonth, 
 import { holidaysForMonth, holidaysOnDate, monthIdentity } from './calendar-data.js';
 import { setThemeForDate } from './theme-engine.js';
 import { personalCalendarEvents, calendarEventsOnDate, calendarEventsForMonth, writeCalendarEvent, removeCalendarEvent, proposedDiaryHeading, birthdaySuggestions } from './personal-calendar.js';
-import { favoriteDays, saveFavoriteDays, yearsWithFavoriteDays, favoriteDaysSuggestion, monthlyDayCandidates, pickCalendarCells, validPickDate } from './favorite-days.js';
+import { favoriteDays, saveFavoriteDays, yearsWithFavoriteDays, favoriteDaysSuggestion, monthlyDayCandidates, pickCalendarCells, validPickDate, yearlyDayChoice, setYearlyDayChoice } from './favorite-days.js';
 import { comparisonYears } from './year-ranking-utils.js';
 import { HEALTH_FIELDS, healthRows, healthPeriod, yearlyHealthOverview, mergeHealthImport, readHealthImportFile, formatHealth, metricLabel } from './health-activity.js';
 import { answerAsk, askScope, askMusicIntent } from './ask-intelligence.js';
@@ -676,7 +676,7 @@ function yearAwardCard(theme,label,name,details,image,glyph,footnote=""){
 
 function yearAwardMarkup(y,music,failed=false){
   const review=state.yearlyReviews?.[y]||{};
-  const bestDay=review.bestDay||"";
+  const bestDay=yearlyDayChoice(state,y,"best");
   const bestMonth=Number(review.bestMonth)||0;
   const topActivity=activityStats(state,{year:y}).counts[0];
   const gameData=activityRange(`${y}-01-01`,`${y}-12-31`,"all");
@@ -750,7 +750,7 @@ function openFavoriteDaysEditor(year,tone='best'){
  const body=modal.querySelector('#modal-body');
  const assign=(i,date)=>{if(date&&draft.some((d,j)=>j!==i&&d===date)){toast('That day is already ranked.','bad');return}draft[i]=date;const next=draft.findIndex(d=>!d);active=next<0?i:next;draw()};
  function draw(){
-  body.innerHTML='<p class="small muted">Select a rank, then choose a monthly nominee or any calendar date. Preview the diary without leaving this editor. Reorder with the arrows, then save.</p><div class="review-rank-slots">'+draft.map((d,i)=>'<div class="review-rank-slot '+(active===i?'is-active':'')+'"><button class="button review-rank-select" type="button" data-rank-slot="'+i+'" aria-pressed="'+(active===i)+'"><b>#'+(i+1)+'</b><span>'+esc(d?shortDate(d):'Empty slot')+'</span></button><button class="button" type="button" data-rank-calendar="'+i+'">▦ Pick</button>'+(d?'<button class="button" type="button" data-rank-clear="'+i+'" aria-label="Clear rank '+(i+1)+'">✕</button>':'')+'<button class="button" type="button" data-rank-move="'+i+':-1" '+(i===0?'disabled':'')+' aria-label="Move rank up">↑</button><button class="button" type="button" data-rank-move="'+i+':1" '+(i===4?'disabled':'')+' aria-label="Move rank down">↓</button></div>').join('')+'</div><h3>Monthly '+(worst?'worst days':'best days')+'</h3><p class="small muted">Currently selecting rank #'+(active+1)+'.</p><div class="review-picker-nominees">'+monthlyDayCandidates(state,year,tone).map(r=>'<article><div><span class="eyebrow">'+esc(MONTHS[Number(r.month.slice(5))-1])+'</span><strong>'+esc(r.date?shortDate(r.date):'Not selected')+'</strong><p class="small muted">'+esc(r.date&&entryExists(r.date)?daySummary(entryText(r.date)):'')+'</p></div><button class="button" type="button" '+(r.date?'data-rank-nominee="'+r.date+'"':'data-rank-month="'+r.month+'"')+'>'+(r.date?'Preview':'Calendar')+'</button></article>').join('')+'</div>'+(suggestion?'<button class="button" type="button" data-rank-nominee="'+esc(suggestion.date)+'">Preview suggested date · '+esc(shortDate(suggestion.date))+'</button>':'')+'<div class="review-rank-save"><button class="button primary" type="button" id="tide-save-favorites">Save '+(worst?'Bottom':'Top')+' Five</button><button class="button" type="button" id="tide-cancel-favorites">Cancel</button></div>';
+  body.innerHTML='<p class="small muted">Select a rank, then choose a monthly nominee or any calendar date. Preview the diary without leaving this editor. Reorder with the arrows, then save. Rank #1 automatically sets the corresponding yearly day award.</p><div class="review-rank-slots">'+draft.map((d,i)=>'<div class="review-rank-slot '+(active===i?'is-active':'')+'"><button class="button review-rank-select" type="button" data-rank-slot="'+i+'" aria-pressed="'+(active===i)+'"><b>#'+(i+1)+'</b><span>'+esc(d?shortDate(d):'Empty slot')+'</span></button><button class="button" type="button" data-rank-calendar="'+i+'">▦ Pick</button>'+(d?'<button class="button" type="button" data-rank-clear="'+i+'" aria-label="Clear rank '+(i+1)+'">✕</button>':'')+'<button class="button" type="button" data-rank-move="'+i+':-1" '+(i===0?'disabled':'')+' aria-label="Move rank up">↑</button><button class="button" type="button" data-rank-move="'+i+':1" '+(i===4?'disabled':'')+' aria-label="Move rank down">↓</button></div>').join('')+'</div><h3>Monthly '+(worst?'worst days':'best days')+'</h3><p class="small muted">Currently selecting rank #'+(active+1)+'.</p><div class="review-picker-nominees">'+monthlyDayCandidates(state,year,tone).map(r=>'<article><div><span class="eyebrow">'+esc(MONTHS[Number(r.month.slice(5))-1])+'</span><strong>'+esc(r.date?shortDate(r.date):'Not selected')+'</strong><p class="small muted">'+esc(r.date&&entryExists(r.date)?daySummary(entryText(r.date)):'')+'</p></div><button class="button" type="button" '+(r.date?'data-rank-nominee="'+r.date+'"':'data-rank-month="'+r.month+'"')+'>'+(r.date?'Preview':'Calendar')+'</button></article>').join('')+'</div>'+(suggestion?'<button class="button" type="button" data-rank-nominee="'+esc(suggestion.date)+'">Preview suggested date · '+esc(shortDate(suggestion.date))+'</button>':'')+'<div class="review-rank-save"><button class="button primary" type="button" id="tide-save-favorites">Save '+(worst?'Bottom':'Top')+' Five</button><button class="button" type="button" id="tide-cancel-favorites">Cancel</button></div>';
   body.querySelectorAll('[data-rank-slot]').forEach(b=>b.onclick=()=>{active=Number(b.dataset.rankSlot);draw()});
   body.querySelectorAll('[data-rank-clear]').forEach(b=>b.onclick=()=>{const i=Number(b.dataset.rankClear);draft[i]='';active=i;draw()});
   body.querySelectorAll('[data-rank-move]').forEach(b=>b.onclick=()=>{const [i,delta]=b.dataset.rankMove.split(':').map(Number),j=i+delta;[draft[i],draft[j]]=[draft[j],draft[i]];active=j;draw()});
@@ -770,7 +770,7 @@ function yearlyView(){
   const cached=musicCached(start,end);
   const dc=dailyChallengeStreaks(state),geo=geoguessr10kRecord(state);
   const acts=activityStats(state,{year:y}).counts.slice(0,5);
-  const bestDay=review.bestDay||"",worstDay=review.worstDay||"";
+  const bestDay=yearlyDayChoice(state,y,"best"),worstDay=yearlyDayChoice(state,y,"worst");
   const bestMonth=Number(review.bestMonth)||0,worstMonth=Number(review.worstMonth)||0;
   const dateChoice=(d)=>d?shortDate(d):"Not selected";
   const monthChoice=(m)=>m>=1&&m<=12?`${MONTHS[m-1]} ${y}`:"Not selected";
@@ -816,10 +816,12 @@ function yearlyView(){
     <section class="card year-music-detail"><div class="card-header"><div><h2>Top Songs, Artists & Albums</h2><div class="small muted">Real stats.fm streams and original artwork. Your award winners appear above.</div></div>${button("Refresh music","refresh-year-music")}</div><div id="year-music">${cached?renderMusicSections(cached):'<div class="muted small">Loading music…</div>'}</div></section>`;
   root.querySelector("#year-select").onchange=e=>{selectedYear=Number(e.target.value);selectedMonth=String(selectedYear)+selectedMonth.slice(4);render()};
   root.querySelector("#save-year").onclick=()=>{
-    saveYearlyReview(state,y,{bestDay:root.querySelector("#year-best-day").value,worstDay:root.querySelector("#year-worst-day").value,bestMonth:root.querySelector("#year-best-month").value,worstMonth:root.querySelector("#year-worst-month").value});
+    setYearlyDayChoice(state,y,root.querySelector("#year-best-day").value,"best");
+    setYearlyDayChoice(state,y,root.querySelector("#year-worst-day").value,"worst");
+    saveYearlyReview(state,y,{bestDay:yearlyDayChoice(state,y,"best"),worstDay:yearlyDayChoice(state,y,"worst"),bestMonth:root.querySelector("#year-best-month").value,worstMonth:root.querySelector("#year-worst-month").value});
     persist();toast("Year picks saved.");
     const updated=state.yearlyReviews?.[y]||{};
-    const bd=updated.bestDay||"",wd=updated.worstDay||"";
+    const bd=yearlyDayChoice(state,y,"best"),wd=yearlyDayChoice(state,y,"worst");
     const bm=Number(updated.bestMonth)||0,wm=Number(updated.worstMonth)||0;
     const personal=root.querySelector(".year-personal-grid");
     if(personal)personal.innerHTML=[
@@ -831,6 +833,7 @@ function yearlyView(){
     const awards=root.querySelector("#year-awards");
     if(awards)awards.innerHTML=yearAwardMarkup(y,musicCached(start,end));
     root.querySelector(".year-picks-editor").open=false;
+    const rankings=root.querySelector(".review-rank-panels");if(rankings)rankings.outerHTML=favoriteDaysPanel(y);
   };
   root.querySelector("#refresh-year-music").onclick=()=>loadYearMusic(start,end,true,y);
   if(!cached)loadYearMusic(start,end,false,y);
