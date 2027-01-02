@@ -1,5 +1,16 @@
 import {readCloud} from './state.js';
 import {saveEntry} from './diary.js';
+export const MORNING_TEMPLATE='Woke up, got up, got dressed, edited,';
+export function easternTomorrow(now=new Date()){
+ const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);
+ const get=type=>Number(parts.find(x=>x.type===type).value);
+ return new Date(Date.UTC(get('year'),get('month')-1,get('day')+1)).toISOString().slice(0,10);
+}
+export async function prepareTomorrowDiary(env,now=new Date()){
+ const date=easternTomorrow(now);
+ const receipt=await writeDiaryDay(env,{date,text:MORNING_TEMPLATE,operationId:'morning-template:'+date,createOnly:true});
+ return {ok:true,date,created:receipt.created===true};
+}
 const retired=new Set(['mors-mutual','google-car','apartment-collisions','collision-count']);
 const initialized=new WeakMap();
 const textOf=row=>String(row?.text??'').trim();
@@ -37,10 +48,11 @@ export async function readCloudWithDiary(env){
  return {...legacy,state,etag:legacy.etag||'day-rows'};
 }
 export class DiaryConflict extends Error{constructor(){super('This day has a different cloud edit. Your local text is preserved; review the shared copy before saving again.');}}
-export async function writeDiaryDay(env,{date,text,baseStamp='',baseText='',localStamp='',operationId='',recover=false,append=false,baseRevisions=[]}){
+export async function writeDiaryDay(env,{date,text,baseStamp='',baseText='',localStamp='',operationId='',recover=false,append=false,baseRevisions=[],createOnly=false}){
  await ensureDays(env);
  for(let attempt=0;attempt<6;attempt++){
   const row=await getDayRow(env,date);
+  if(createOnly&&row)return {...rowReceipt(date,row),created:false};
   let old=row?.entry,oldOccurrences=row?.occurrences||[],legacyUnavailable=false;
   if(!row){
    if(recover){
@@ -51,6 +63,7 @@ export async function writeDiaryDay(env,{date,text,baseStamp='',baseText='',loca
     old=baseText?{text:String(baseText),updatedAt:baseStamp,revisions}:null;
    }else{
     const prior=await readDiaryDay(env,date);old=prior.entry;oldOccurrences=prior.occurrences||[];
+    if(createOnly&&old)return {...prior,created:false};
    }
   }
   const previous=textOf(old),applied=new Set(row?.applied||[]);
@@ -59,11 +72,13 @@ export async function writeDiaryDay(env,{date,text,baseStamp='',baseText='',loca
   const wanted=append&&previous?previous.replace(/[,\s]+$/,'')+', '+suffix:suffix;
   if(!append&&old&&previous===wanted&&row)return rowReceipt(date,row);
   const extendsCloud=previous&&wanted.startsWith(previous)&&(/^[,\s]/.test(wanted.slice(previous.length))||previous.endsWith(','));
-  if(!append&&old&&previous!==wanted&&stamp(old)>String(baseStamp||'')&&previous!==String(baseText??'').trim()&&!extendsCloud)throw new DiaryConflict();
+  const untouchedStarter=old?.autoMorningTemplate===true&&previous===MORNING_TEMPLATE;
+  if(!append&&!untouchedStarter&&old&&previous!==wanted&&stamp(old)>String(baseStamp||'')&&previous!==String(baseText??'').trim()&&!extendsCloud)throw new DiaryConflict();
   const next={entries:old?{[date]:old}:{},occurrences:oldOccurrences};
   const entry=saveEntry(next,date,wanted);
   const max=Math.max(Date.now(),Number.isFinite(Date.parse(stamp(old)))?Date.parse(stamp(old))+1:0,Number.isFinite(Date.parse(localStamp))?Date.parse(localStamp)+1:0);
   entry.updatedAt=new Date(max).toISOString();entry.cloudOperationId=operationId;entry.cloudDiaryRow=true;
+  if(createOnly)entry.autoMorningTemplate=true;
   if(date>='2026-11-19')next.occurrences=next.occurrences.filter(x=>!(x.date===date&&retired.has(x.trackerId)));
   if(append)applied.add(operationId);
   const data={entry,occurrences:next.occurrences,applied:[...applied].slice(-1000),legacyUnavailable};
@@ -71,7 +86,7 @@ export async function writeDiaryDay(env,{date,text,baseStamp='',baseText='',loca
   const result=row
     ?await env.TIDE_DB.prepare('UPDATE tide_diary_days SET revision=?1,payload=?2 WHERE date=?3 AND revision=?4').bind(revision,payload,date,row.revision).run()
     :await env.TIDE_DB.prepare('INSERT OR IGNORE INTO tide_diary_days (date,revision,payload) VALUES (?1,?2,?3)').bind(date,revision,payload).run();
-  if(Number(result?.meta?.changes||0)===1)return rowReceipt(date,{...data,revision});
+  if(Number(result?.meta?.changes||0)===1)return {...rowReceipt(date,{...data,revision}),...(createOnly?{created:true}:{})};
  }
  throw new Error('Shared diary changed too many times. Save again.');
 }
