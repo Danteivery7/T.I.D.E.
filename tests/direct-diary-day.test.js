@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {writeDiaryDay,readDiaryDay,readCloudWithDiary,dayReceipt,DiaryConflict} from '../functions/_lib/diary-day.js';
+import {writeDiaryDay,readDiaryDay,readCloudWithDiary,dayReceipt,DiaryConflict,prepareTomorrowDiary,easternTomorrow,MORNING_TEMPLATE} from '../functions/_lib/diary-day.js';
 import {readCloud,mergeAndWrite} from '../functions/_lib/state.js';
 import {freshState} from '../engine.js';
 import {onRequestGet,onRequestPost} from '../functions/api/tide/state.js';
@@ -131,4 +131,51 @@ test('server diary revisions beat clock-skewed local entries and prevent a later
  assert.equal(mergeStates(merged,stale).entries[date].text,now);
  assert.equal(mergeStates(merged,local).entries[date].text,now);
  assert.equal(merged.entries['2026-11-29'].text,'future plan');
+});
+
+test('Eastern tomorrow follows midnight, month/year rollover and daylight saving',()=>{
+ assert.equal(easternTomorrow(new Date('2027-01-19T04:59:59Z')),'2027-01-19');
+ assert.equal(easternTomorrow(new Date('2027-01-19T05:00:00Z')),'2027-01-20');
+ assert.equal(easternTomorrow(new Date('2027-01-21T05:00:00Z')),'2027-01-22');
+ assert.equal(easternTomorrow(new Date('2027-07-01T04:00:00Z')),'2027-07-02');
+ assert.equal(easternTomorrow(new Date('2027-01-01T04:00:00Z')),'2027-01-01');
+ assert.equal(easternTomorrow(new Date('2028-02-28T05:00:00Z')),'2028-02-29');
+});
+test('tomorrow template creates one shared row, is idempotent, and respects existing entries',async()=>{
+ const env={TIDE_DB:fakeD1()};await mergeAndWrite(env,initial());
+ const existing=await prepareTomorrowDiary(env,new Date('2026-11-28T05:00:00Z'));
+ assert.equal(existing.created,false);assert.equal((await readDiaryDay(env,existing.date)).entry.text,'future plan');
+ const clock=new Date('2027-01-18T05:00:00Z');
+ const receipts=await Promise.all([prepareTomorrowDiary(env,clock),prepareTomorrowDiary(env,clock)]);
+ assert.equal(receipts.filter(r=>r.created).length,1);
+ assert.equal(receipts[0].date,'2027-01-19');assert.equal(env.TIDE_DB.dayWrites,1);
+ const entry=await readDiaryDay(env,'2027-01-19');
+ assert.equal(entry.entry.text,MORNING_TEMPLATE);assert.equal(entry.entry.autoMorningTemplate,true);
+ assert.equal((await readCloudWithDiary(env)).state.entries['2027-01-19'].text,MORNING_TEMPLATE);
+ assert.equal((await readDiaryDay(env,'2027-01-18')).entry,null);
+ assert.equal((await readDiaryDay(env,'2027-01-20')).entry,null);
+ // A human edit already queued before automatic preparation can replace the untouched starter.
+ const edited=await writeDiaryDay(env,{date:'2027-01-19',text:'Different morning',baseText:'',baseStamp:'',operationId:'manual'});
+ assert.equal(edited.entry.text,'Different morning');assert.equal(edited.entry.autoMorningTemplate,undefined);
+ assert.equal((await prepareTomorrowDiary(env,clock)).created,false);
+ assert.equal((await readDiaryDay(env,'2027-01-19')).entry.text,'Different morning');
+ await assert.rejects(writeDiaryDay(env,{date:'2027-01-19',text:'other stale text',operationId:'stale'}),DiaryConflict);
+ // Explicitly emptied days are not regenerated.
+ await writeDiaryDay(env,{date:'2027-01-19',text:'',baseText:edited.entry.text,baseStamp:edited.entry.updatedAt,operationId:'clear'});
+ assert.equal((await prepareTomorrowDiary(env,clock)).created,false);
+ assert.equal((await readDiaryDay(env,'2027-01-19')).entry.text,'');
+});
+test('automatic starter never clears a divergent or intentionally empty local draft',async()=>{
+ const prior=globalThis.localStorage,values=new Map();
+ globalThis.localStorage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,String(v)),removeItem:k=>values.delete(k)};
+ try{
+  const env={TIDE_DB:fakeD1()};await mergeAndWrite(env,initial());
+  await prepareTomorrowDiary(env,new Date('2027-01-18T05:00:00Z'));
+  const date='2027-01-19',receipt=await readDiaryDay(env,date);
+  for(const draft of ['', 'Woke up', 'Different plan']){
+   localStorage.setItem('tide_state_v1',JSON.stringify(initial()));localStorage.setItem('tide_draft:'+date,draft);
+   applyDayReceipt(receipt);
+   assert.equal(localStorage.getItem('tide_draft:'+date),draft);
+  }
+ }finally{if(prior===undefined)delete globalThis.localStorage;else globalThis.localStorage=prior;}
 });
