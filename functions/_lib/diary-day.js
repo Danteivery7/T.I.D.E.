@@ -70,7 +70,7 @@ export async function writeDiaryDay(env,{date,text,baseStamp='',baseText='',loca
   if(append&&applied.has(operationId))return rowReceipt(date,row);
   const suffix=String(text??'').trim();
   const wanted=append&&previous?previous.replace(/[,\s]+$/,'')+', '+suffix:suffix;
-  if(!append&&old&&previous===wanted&&row)return rowReceipt(date,row);
+  if(!append&&old&&previous===wanted&&row&&!old.autoMorningTemplate)return rowReceipt(date,row);
   const extendsCloud=previous&&wanted.startsWith(previous)&&(/^[,\s]/.test(wanted.slice(previous.length))||previous.endsWith(','));
   const untouchedStarter=old?.autoMorningTemplate===true&&previous===MORNING_TEMPLATE;
   if(!append&&!untouchedStarter&&old&&previous!==wanted&&stamp(old)>String(baseStamp||'')&&previous!==String(baseText??'').trim()&&!extendsCloud)throw new DiaryConflict();
