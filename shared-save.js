@@ -112,10 +112,10 @@ async function pullNewerDiary(){
       if(pending?.date===date&&receipt.entry){
         const queued=String(pending.text??'').trim(),remote=receipt.entry.text;
         // A completed or superseded save must not block receiving indefinitely.
-        if(queued===remote||isDiaryContinuation(queued,remote)){
+        if(queued===remote||(!receipt.entry.autoMorningTemplate&&isDiaryContinuation(queued,remote))){
           clearPending();
           publishDay(receipt,true);
-        }else if(receipt.source==='day-row'&&pending.baseText!==remote&&!isDiaryContinuation(remote,queued)&&String(receipt.entry.updatedAt||'')>String(pending.queuedAt||'')){
+        }else if(!receipt.entry.autoMorningTemplate&&receipt.source==='day-row'&&pending.baseText!==remote&&!isDiaryContinuation(remote,queued)&&String(receipt.entry.updatedAt||'')>String(pending.queuedAt||'')){
           // Keep the exact rejected edit in a local draft; show the saved cloud
           // copy if the old draft is simply the stale saved editor content.
           try{localStorage.setItem('tide_recovery_backup:'+date,JSON.stringify(pending));}catch{}
