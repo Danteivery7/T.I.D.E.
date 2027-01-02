@@ -1,6 +1,6 @@
 import { comparePassword,isAuthenticated,json } from '../../_lib/auth.js';
 import { mergeAndWrite,readCloud,validState } from '../../_lib/state.js';
-import { readDiaryDay,readCloudWithDiary,writeDiaryDay,DiaryConflict } from '../../_lib/diary-day.js';
+import { readDiaryDay,readCloudWithDiary,writeDiaryDay,DiaryConflict,prepareTomorrowDiary,easternTomorrow } from '../../_lib/diary-day.js';
 import { cloudStorageFailure } from '../../_lib/cloud-errors.js';
 
 const DATE_RE=/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
@@ -83,6 +83,8 @@ export async function onRequestGet(context){
     const date=url.searchParams.get('diary');
     if(date!==null){
       if(!DATE_RE.test(date))return json({error:'Invalid date.'},400);
+      // Only tomorrow's own read may trigger this fallback. Never block normal reads on preparation.
+      if(date===easternTomorrow())await prepareTomorrowDiary(context.env).catch(()=>{});
       // Verify the saved date before doing any optional shortcut/history work.
       const receipt=await readDiaryDay(context.env,date);
       if(receipt.source==='day-row'){
@@ -93,6 +95,7 @@ export async function onRequestGet(context){
       return json(await readDiaryDay(context.env,date));
     }
     await flushShortcutQueue(context);
+    await prepareTomorrowDiary(context.env).catch(()=>{});
     const current=await readCloudWithDiary(context.env);
     return json({state:current.state,etag:current.etag});
   }catch(error){const failure=cloudStorageFailure(error);return json({error:failure.error,code:failure.code,retryAt:failure.retryAt||null},failure.status)}
