@@ -210,7 +210,7 @@ export function applyCloudSnapshot(remote){
     const prior=before.entries?.[date];
     if(date===pendingDate||row===prior||diaryWinner(prior,row)!==row)continue;
     const draft=loadDraft(date);
-    if(draft!==null&&(draft.trim()===String(prior?.text??'').trim()||draft.trim()===String(row?.text??'').trim()))clearDraft(date);
+    if(draft!==null&&(draft.trim()===String(row?.text??'').trim()||(!row?.autoMorningTemplate&&draft.trim()===String(prior?.text??'').trim())))clearDraft(date);
   }
   return merged;
 }
@@ -371,7 +371,7 @@ export function applyDayReceipt(receipt,{confirmed=false}={}){
   const draft=loadDraft(date),trimmed=String(draft??'').trim();
   // Keep genuinely divergent drafts. A prefix already present in the newer
   // shared entry contains no unique text and cannot mask the full entry.
-  const redundant=draft!==null&&(trimmed===String(old?.text??'').trim()||trimmed===entry.text||isDiaryContinuation(trimmed,entry.text));
+  const redundant=draft!==null&&(trimmed===entry.text||(!entry.autoMorningTemplate&&(trimmed===String(old?.text??'').trim()||isDiaryContinuation(trimmed,entry.text))));
   if(redundant)clearDraft(date);
   return accept||redundant?local:null;
 }
