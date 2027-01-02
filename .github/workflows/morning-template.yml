@@ -1,0 +1,37 @@
+name: Prepare tomorrow's diary
+on:
+  schedule:
+    # Midnight Eastern is 04:00 UTC during daylight time and 05:00 UTC otherwise.
+    - cron: '0 4,5 * * *'
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+concurrency:
+  group: tide-morning-template
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Prepare next Eastern calendar day
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          hour="$(TZ=America/New_York date +%H)"
+          if [[ "$EVENT_NAME" == "schedule" && "$hour" == "23" ]]; then
+            echo "Before Eastern midnight; next UTC run will prepare tomorrow."
+            exit 0
+          fi
+          audience="https://t-i-d-e.pages.dev/api/tide/morning-template"
+          token="$(curl --silent --show-error --fail --get \
+            --header "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            --data-urlencode "audience=$audience" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er '.value')"
+          echo "::add-mask::$token"
+          curl --silent --show-error --fail --max-time 30 --retry 2 \
+            --header "Authorization: Bearer $token" \
+            --request POST "$audience"
